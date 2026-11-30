@@ -244,9 +244,10 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 	 * Whether the option is shown at checkout.
 	 *
 	 * Both the classic and the block checkout list only the gateways for which this is true.
-	 * Straumur is asked whether Kortalán is enabled for the terminal's store; the answer is cached.
-	 * The basket is not part of the question: an amount Kortalán will not finance is refused when
-	 * the payment is started, with a message to the shopper.
+	 * Straumur is asked whether the terminal's store can take Kortalán for the amount to pay,
+	 * which is yes only when the store has Kortalán and Kortalán will finance that amount. The
+	 * answer is cached per amount. Where there is nothing to pay yet (no basket, no order being
+	 * paid for), there is no amount to ask about and the option is not listed.
 	 *
 	 * @since 2.3.0
 	 * @return bool
@@ -260,7 +261,18 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 			return false;
 		}
 
-		return WC_Straumur_Kortalan::is_available();
+		// The order being paid for on the pay page, otherwise the basket.
+		$order_id = absint( get_query_var( 'order-pay' ) );
+		$order    = $order_id > 0 ? wc_get_order( $order_id ) : false;
+
+		if ( ! $order && ! WC()->cart ) {
+			return false;
+		}
+
+		$currency = $order ? (string) $order->get_currency() : (string) get_woocommerce_currency();
+		$amount   = (int) round( (float) $this->get_order_total() * 100 );
+
+		return WC_Straumur_Kortalan::is_available( $amount, $currency );
 	}
 
 	/**
@@ -298,6 +310,9 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 		);
 
 		// Same handler for both ways back: it asks Straumur what happened and never trusts the URL.
+		// Straumur sends the shopper to the return URL only after an approved loan. After a refusal
+		// or a cancel the shopper stays on a Straumur page and comes back through its back button,
+		// to this URL. The flag only chooses the wording when the payment is not confirmed.
 		$abandon_url = add_query_arg( 'straumur_abandoned', '1', $return_url );
 
 		$api     = new WC_Straumur_API();
@@ -313,8 +328,9 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 		if ( '' === $checkout_reference || '' === $redirect_url ) {
 			$error_code = $api->get_last_error_code();
 
-			// Straumur says the store does not have Kortalán: the cached yes no longer holds.
-			if ( WC_Straumur_Kortalan::ERROR_NOT_CONFIGURED === $error_code ) {
+			// Straumur says the store does not have Kortalán, or Kortalán will not finance the
+			// amount: the cached yes that listed the option no longer holds.
+			if ( WC_Straumur_Kortalan::ERROR_NOT_CONFIGURED === $error_code || WC_Straumur_Kortalan::ERROR_NOT_AVAILABLE === $error_code ) {
 				WC_Straumur_Kortalan::forget_availability();
 			}
 
@@ -363,6 +379,11 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 	 * can end in another browser (phone, electronic ID), where it cannot verify. That shopper is
 	 * still sent to the right page, but the order is not written to from such a request: the
 	 * webhook or the follow-up check marks it paid.
+	 *
+	 * A shopper Kortalán refused, or who cancelled, comes back with the session still open:
+	 * Straumur keeps it payable until it expires. The order stays pending and the shopper can
+	 * pay again here, which starts a new session; the follow-up check is tied to the session it
+	 * was scheduled for and ignores the old one from then on.
 	 *
 	 * @since 2.3.0
 	 * @return void
@@ -428,7 +449,15 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 			exit;
 		}
 
-		if ( WC_Straumur_Kortalan::OUTCOME_UNKNOWN === $outcome ) {
+		// Straumur reports an open session as "New" whether the shopper gave up, was refused or is
+		// still being confirmed. A shopper who came back through the back button gave up or was
+		// refused. One who came back through the return URL was sent there after an approval that
+		// Straumur has not confirmed yet, and must not be told to pay again.
+		$abandoned = isset( $_GET['straumur_abandoned'] );
+		$unsettled = WC_Straumur_Kortalan::OUTCOME_UNKNOWN === $outcome
+			|| ( WC_Straumur_Kortalan::OUTCOME_WAITING === $outcome && ! $abandoned );
+
+		if ( $unsettled ) {
 			wc_add_notice(
 				esc_html__( 'We could not confirm your Straumur Kortalán payment yet. If you completed the application, please do not pay again: your order will be updated shortly.', 'straumur-payments-for-woocommerce' ),
 				'notice'

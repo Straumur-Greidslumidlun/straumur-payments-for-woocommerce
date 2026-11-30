@@ -59,7 +59,6 @@ final class WC_Straumur_Log_Redactor {
 		'recurringProcessingModel',
 		'terminalIdentifier',
 		'status',
-		'available',
 		'errorCode',
 	);
 

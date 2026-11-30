@@ -250,46 +250,64 @@ class WC_Straumur_API {
 	}
 
 	/**
-	 * Ask which payment methods and card brands Straumur has enabled for a terminal's store.
+	 * Ask which payment methods a terminal's store can take for an amount and currency.
 	 *
-	 * Proposed Checkout API contract (SD-4133), not final:
-	 * GET terminal/{terminalIdentifier}/payment-methods
-	 * 200 { paymentMethods: string[], cardBrands: string[], responseIdentifier }
+	 * Checkout API (SD-4133). Nothing is created by the call:
+	 * POST paymentmethods { terminalIdentifier, amount, currency }
+	 * 200 { paymentMethods: [ { type, name, brands? } ], responseIdentifier }
+	 * 400 { errorMessage, errorCode, responseIdentifier }; read the code with get_last_error_code().
+	 *
+	 * `type` is "scheme", "googlepay", "applepay", "wechatpay", "alipay" or "kortalan". Kortalán is
+	 * listed only when the store has it and Kortalán will finance this amount. The list is empty
+	 * when the merchant has no contract in the currency. The amount is refused when it is below
+	 * the currency's minimum (2022) or, for ISK, does not end in 00 (2026).
 	 *
 	 * The call can run while the checkout page is built, so it gets a short timeout.
 	 *
 	 * @since 2.3.0
 	 *
 	 * @param string $terminal_identifier The terminal to ask about.
-	 * @return array|false Response array, false when the question could not be answered.
+	 * @param int    $amount              Minor units.
+	 * @param string $currency            ISO currency code.
+	 * @return array|false Response array, false when the question was refused or not answered.
 	 */
-	public function get_payment_methods( string $terminal_identifier ) {
-		$endpoint = 'terminal/' . rawurlencode( $terminal_identifier ) . '/payment-methods';
+	public function get_payment_methods( string $terminal_identifier, int $amount, string $currency ) {
+		$body = array(
+			'terminalIdentifier' => $terminal_identifier,
+			'amount'             => $amount,
+			'currency'           => $currency,
+		);
 
-		return $this->send_request( $endpoint, array(), 'GET', WC_Straumur_Kortalan::AVAILABILITY_TIMEOUT );
+		return $this->send_request( 'paymentmethods', $body, 'POST', WC_Straumur_Kortalan::AVAILABILITY_TIMEOUT );
 	}
 
 	/**
 	 * Start a payment that sends the shopper straight to the Straumur Kortalán application.
 	 *
-	 * It is an ordinary hosted checkout session with one extra field (SD-4075, field name not final):
+	 * It is an ordinary hosted checkout session with one extra field (SD-4075):
 	 * POST hostedcheckout { ..., directPaymentMethod: "KOR" }
 	 * 200 { url, checkoutReference, responseIdentifier }
 	 * 400 { errorMessage, errorCode, responseIdentifier }; read the code with get_last_error_code().
 	 *
-	 * With the field set, the payment page passes the shopper on to the Kortalán application without
-	 * showing itself, and offers no other payment method if Kortalán refuses. Straumur refuses the
-	 * request when Kortalán cannot be used; it does not fall back to the payment page.
+	 * Straumur starts the Kortalán payment while it creates the session, and `url` is a Straumur
+	 * address that passes the shopper on to the Kortalán application. The request is refused when
+	 * the store does not have Kortalán (2040), Kortalán will not finance the amount (2042) or
+	 * Kortalán rejects the payment (2043); it never falls back to the payment page.
+	 *
+	 * When Kortalán approves, the shopper is sent to the return URL. When Kortalán refuses or the
+	 * shopper cancels, they stay on a Straumur page that offers only Kortalán again, and reach the
+	 * abandon URL through its back button. The session stays open ("New") until it expires.
 	 *
 	 * A Kortalán payment is always captured, so isManualCapture is never sent. Line items and the
 	 * theme key belong to the payment page the shopper does not see, so they are not sent either.
+	 * recurringProcessingModel must not be sent: Straumur refuses it together with this field (2013).
 	 *
 	 * @since 2.3.0
 	 *
 	 * @param int    $amount      Minor units.
 	 * @param string $currency    ISO currency code.
 	 * @param string $return_url  Where Straumur sends the shopper when Kortalán approves.
-	 * @param string $abandon_url Where Straumur sends the shopper when Kortalán refuses or they give up.
+	 * @param string $abandon_url Where the back button of the Straumur page leads after a refusal or a cancel.
 	 * @param string $reference   Merchant reference (order ID).
 	 * @return array|false Response array on success, false otherwise.
 	 */
@@ -320,7 +338,11 @@ class WC_Straumur_API {
 	 * Retrieve the result of a Straumur Kortalán payment by its checkout reference.
 	 *
 	 * The same call as get_session_status(): a Kortalán payment is a hosted checkout session.
-	 * 200 { status: New|Completed|Expired|..., payfacReference?, responseIdentifier }
+	 * 200 { status: New|Completed|Expired, payfacReference?, responseIdentifier }
+	 * 400 when the reference is not one of this API key's sessions.
+	 *
+	 * "New" covers everything short of a confirmed payment, a refused or cancelled application
+	 * included, until the session expires.
 	 *
 	 * @since 2.3.0
 	 *

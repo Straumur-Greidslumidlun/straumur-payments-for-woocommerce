@@ -49,13 +49,15 @@ final class KortalanTest extends TestCase {
 	 */
 	public static function availability_answers(): array {
 		return array(
-			'listed'                  => array( array( 'paymentMethods' => array( 'Cards', 'Kortalan' ) ), true ),
-			'listed in another case'  => array( array( 'paymentMethods' => array( 'kortalan' ) ), true ),
-			'not listed'              => array( array( 'paymentMethods' => array( 'Cards', 'ApplePay' ) ), false ),
+			'listed'                  => array( array( 'paymentMethods' => array( array( 'type' => 'scheme', 'name' => 'Cards', 'brands' => array( 'visa', 'mc' ) ), array( 'type' => 'kortalan', 'name' => 'Kortalán' ) ) ), true ),
+			'listed in another case'  => array( array( 'paymentMethods' => array( array( 'type' => 'Kortalan', 'name' => 'Kortalán' ) ) ), true ),
+			'not listed'              => array( array( 'paymentMethods' => array( array( 'type' => 'scheme', 'name' => 'Cards' ), array( 'type' => 'applepay', 'name' => 'Apple Pay' ) ) ), false ),
 			'empty list'              => array( array( 'paymentMethods' => array() ), false ),
-			'list is not a list'      => array( array( 'paymentMethods' => 'Kortalan' ), false ),
-			'only a longer name'      => array( array( 'paymentMethods' => array( 'KortalanPos' ) ), false ),
-			'entry is not a string'   => array( array( 'paymentMethods' => array( true ) ), false ),
+			'list is not a list'      => array( array( 'paymentMethods' => 'kortalan' ), false ),
+			'only a longer type'      => array( array( 'paymentMethods' => array( array( 'type' => 'kortalanpos', 'name' => 'Kortalán' ) ) ), false ),
+			'only the name matches'   => array( array( 'paymentMethods' => array( array( 'type' => 'scheme', 'name' => 'kortalan' ) ) ), false ),
+			'entry is a bare string'  => array( array( 'paymentMethods' => array( 'kortalan' ) ), false ),
+			'type is not a string'    => array( array( 'paymentMethods' => array( array( 'type' => true ) ) ), false ),
 			'field missing'           => array( array( 'responseIdentifier' => 'abc' ), false ),
 			'no answer from Straumur' => array( false, false ),
 		);
@@ -73,25 +75,33 @@ final class KortalanTest extends TestCase {
 		Functions\when( 'get_option' )->justReturn( array() );
 
 		// No get_transient() stub: reaching the cache or the API would fail the test.
-		$this->assertFalse( WC_Straumur_Kortalan::is_available() );
+		$this->assertFalse( WC_Straumur_Kortalan::is_available( 1490000, 'ISK' ) );
+	}
+
+	public function test_without_an_amount_to_pay_it_is_never_available_and_straumur_is_not_asked(): void {
+		Functions\when( 'get_option' )->justReturn( array( 'terminal_identifier' => 'abc123', 'test_mode' => 'yes' ) );
+
+		// No get_transient() stub here either.
+		$this->assertFalse( WC_Straumur_Kortalan::is_available( 0, 'ISK' ) );
+		$this->assertFalse( WC_Straumur_Kortalan::is_available( 1490000, '' ) );
 	}
 
 	public function test_a_cached_answer_is_used_without_asking_straumur(): void {
 		Functions\when( 'get_option' )->justReturn( array( 'terminal_identifier' => 'abc123', 'test_mode' => 'yes' ) );
 		Functions\when( 'get_transient' )->justReturn( 'yes' );
 
-		$this->assertTrue( WC_Straumur_Kortalan::is_available() );
+		$this->assertTrue( WC_Straumur_Kortalan::is_available( 1490000, 'ISK' ) );
 	}
 
 	public function test_cache_key_differs_by_mode(): void {
 		Functions\when( 'get_option' )->justReturn( array( 'terminal_identifier' => 'abc123', 'test_mode' => 'yes' ) );
-		$test_key = WC_Straumur_Kortalan::availability_cache_key();
+		$test_key = WC_Straumur_Kortalan::availability_cache_key( 1490000, 'ISK' );
 
 		$cache = new \ReflectionProperty( WC_Straumur_Settings::class, 'cached_settings' );
 		$cache->setValue( null, array() );
 		Functions\when( 'get_option' )->justReturn( array( 'terminal_identifier' => 'abc123', 'test_mode' => 'no' ) );
 
-		$this->assertNotSame( $test_key, WC_Straumur_Kortalan::availability_cache_key() );
+		$this->assertNotSame( $test_key, WC_Straumur_Kortalan::availability_cache_key( 1490000, 'ISK' ) );
 		// Transient names are limited to 172 characters.
 		$this->assertLessThan( 172, strlen( $test_key ) );
 	}
@@ -140,11 +150,44 @@ final class KortalanTest extends TestCase {
 
 	public function test_availability_is_cached_per_kortalan_terminal(): void {
 		$this->stub_settings( array( 'terminal_identifier' => 'card111' ), array() );
-		$on_card_terminal = WC_Straumur_Kortalan::availability_cache_key();
+		$on_card_terminal = WC_Straumur_Kortalan::availability_cache_key( 1490000, 'ISK' );
 
 		$this->stub_settings( array( 'terminal_identifier' => 'card111' ), array( 'inherit_terminal' => 'no', 'terminal_identifier' => 'kor222' ) );
 
-		$this->assertNotSame( $on_card_terminal, WC_Straumur_Kortalan::availability_cache_key() );
+		$this->assertNotSame( $on_card_terminal, WC_Straumur_Kortalan::availability_cache_key( 1490000, 'ISK' ) );
+	}
+
+	public function test_availability_is_cached_per_amount_and_currency(): void {
+		$this->stub_settings( array( 'terminal_identifier' => 'card111' ), array() );
+		$key = WC_Straumur_Kortalan::availability_cache_key( 1490000, 'ISK' );
+
+		$this->assertSame( $key, WC_Straumur_Kortalan::availability_cache_key( 1490000, 'isk' ) );
+		$this->assertNotSame( $key, WC_Straumur_Kortalan::availability_cache_key( 1500000, 'ISK' ) );
+		$this->assertNotSame( $key, WC_Straumur_Kortalan::availability_cache_key( 1490000, 'EUR' ) );
+	}
+
+	public function test_forgetting_availability_makes_every_cached_answer_unreachable(): void {
+		$generation = 4;
+		Functions\when( 'get_option' )->alias(
+			static function ( $name ) use ( &$generation ) {
+				return WC_Straumur_Kortalan::AVAILABILITY_GENERATION_OPTION === $name ? $generation : array( 'terminal_identifier' => 'card111' );
+			}
+		);
+		Functions\when( 'update_option' )->alias(
+			static function ( $name, $value ) use ( &$generation ) {
+				$generation = $value;
+				return true;
+			}
+		);
+
+		$small = WC_Straumur_Kortalan::availability_cache_key( 500000, 'ISK' );
+		$large = WC_Straumur_Kortalan::availability_cache_key( 1490000, 'ISK' );
+
+		WC_Straumur_Kortalan::forget_availability();
+
+		$this->assertSame( 5, $generation );
+		$this->assertNotSame( $small, WC_Straumur_Kortalan::availability_cache_key( 500000, 'ISK' ) );
+		$this->assertNotSame( $large, WC_Straumur_Kortalan::availability_cache_key( 1490000, 'ISK' ) );
 	}
 
 	// -----------------------------------------------------------------
@@ -159,8 +202,9 @@ final class KortalanTest extends TestCase {
 			'completed'          => array( array( 'status' => 'Completed', 'payfacReference' => 'PF1' ), WC_Straumur_Kortalan::OUTCOME_PAID ),
 			'still open'         => array( array( 'status' => 'New' ), WC_Straumur_Kortalan::OUTCOME_WAITING ),
 			'expired'            => array( array( 'status' => 'Expired' ), WC_Straumur_Kortalan::OUTCOME_FAILED ),
-			'refused'            => array( array( 'status' => 'Refused' ), WC_Straumur_Kortalan::OUTCOME_FAILED ),
-			'cancelled'          => array( array( 'status' => 'Cancelled' ), WC_Straumur_Kortalan::OUTCOME_FAILED ),
+			'expired, lower case' => array( array( 'status' => 'expired' ), WC_Straumur_Kortalan::OUTCOME_FAILED ),
+			// Straumur has no status for a refusal: the session stays New until it expires.
+			'not a Straumur status' => array( array( 'status' => 'Refused' ), WC_Straumur_Kortalan::OUTCOME_UNKNOWN ),
 			'status not known'   => array( array( 'status' => 'SomethingNew' ), WC_Straumur_Kortalan::OUTCOME_UNKNOWN ),
 			'status missing'     => array( array( 'payfacReference' => 'PF1' ), WC_Straumur_Kortalan::OUTCOME_UNKNOWN ),
 			'status not a string' => array( array( 'status' => true ), WC_Straumur_Kortalan::OUTCOME_UNKNOWN ),
@@ -216,7 +260,7 @@ final class KortalanTest extends TestCase {
 	}
 
 	public function test_every_start_error_asks_for_another_payment_method(): void {
-		foreach ( array( '', '2040', '2011', '9999' ) as $code ) {
+		foreach ( array( '', '2040', '2011', '2043', '9999' ) as $code ) {
 			$this->assertStringContainsString( 'another payment method', WC_Straumur_Kortalan::start_error_message( $code ) );
 		}
 	}

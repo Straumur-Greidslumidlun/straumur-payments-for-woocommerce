@@ -41,12 +41,13 @@ final class WC_Straumur_Kortalan {
 	const OUTCOME_PAID = 'paid';
 
 	/**
-	 * The payment can no longer be completed: refused, cancelled or expired.
+	 * The payment can no longer be completed: the session expired without a confirmed loan.
 	 */
 	const OUTCOME_FAILED = 'failed';
 
 	/**
-	 * The shopper may still be in the Kortalán application.
+	 * The session is still open: the shopper may be in the Kortalán application, or on the
+	 * Straumur page after a refusal, where they can apply again.
 	 */
 	const OUTCOME_WAITING = 'waiting';
 
@@ -58,14 +59,15 @@ final class WC_Straumur_Kortalan {
 	/**
 	 * Straumur error codes a refused request can carry (Checkout API validation errors).
 	 */
-	const ERROR_NO_CURRENCY_CONTRACT = '2011';
-	const ERROR_NOT_CONFIGURED       = '2040';
-	const ERROR_NOT_AVAILABLE        = '2042';
+	const ERROR_NO_CURRENCY_CONTRACT = '2011'; // The merchant has no contract in the order's currency.
+	const ERROR_NOT_CONFIGURED       = '2040'; // The terminal's store does not have Kortalán.
+	const ERROR_NOT_AVAILABLE        = '2042'; // Kortalán will not finance the amount.
+	const ERROR_REJECTED             = '2043'; // Kortalán rejected the payment when it was started.
 
 	/**
-	 * Field of the hosted checkout request that sends the shopper straight to one payment method.
-	 * Its value for Kortalán is WC_Straumur_Webhook_Handler::PAYMENT_METHOD_KORTALAN, the code the
-	 * webhook carries. The field name is not final (SD-4075): change it here only.
+	 * Field of the hosted checkout request that sends the shopper straight to one payment method
+	 * (SD-4075). Its value for Kortalán is WC_Straumur_Webhook_Handler::PAYMENT_METHOD_KORTALAN,
+	 * the code the webhook carries.
 	 */
 	const DIRECT_PAYMENT_FIELD = 'directPaymentMethod';
 
@@ -93,9 +95,16 @@ final class WC_Straumur_Kortalan {
 	const EARLY_CHECK = 0;
 
 	/**
-	 * Name of Kortalán in the list of payment methods Straumur has enabled for a store (SD-4133).
+	 * `type` of Kortalán in the payment methods Straumur lists for a store (SD-4133).
 	 */
-	const STORE_PAYMENT_METHOD = 'Kortalan';
+	const PAYMENT_METHOD_TYPE = 'kortalan';
+
+	/**
+	 * Option holding a counter that is part of every availability cache key. Raising it makes
+	 * all cached answers unreachable at once; there is one per amount, so they cannot be
+	 * deleted by name.
+	 */
+	const AVAILABILITY_GENERATION_OPTION = 'straumur_kortalan_availability_generation';
 
 	/**
 	 * Seconds to wait for an availability answer. The question can be asked while the checkout
@@ -104,8 +113,9 @@ final class WC_Straumur_Kortalan {
 	const AVAILABILITY_TIMEOUT = 3;
 
 	/**
-	 * Seconds a yes about availability is reused. Whether a store has Kortalán changes rarely,
-	 * and saving the settings of either Straumur option asks again.
+	 * Seconds a yes about availability is reused. Whether a store has Kortalán, and which
+	 * amounts Kortalán finances, changes rarely, and saving the settings of either Straumur
+	 * option asks again.
 	 */
 	const AVAILABILITY_TTL = 3600;
 
@@ -120,24 +130,28 @@ final class WC_Straumur_Kortalan {
 	const AVAILABILITY_ERROR_TTL = 120;
 
 	/**
-	 * Whether Straumur has Kortalán enabled for the store of the Kortalán terminal.
+	 * Whether Kortalán can be offered for an amount on the Kortalán terminal.
+	 *
+	 * Straumur lists Kortalán for a terminal only when its store has Kortalán enabled and
+	 * Kortalán will finance the amount, so the answer belongs to the amount and is cached per
+	 * amount and currency.
 	 *
 	 * Only an explicit yes offers the option: an option that then fails is worse for the shopper
 	 * than one fewer option. That includes Straumur not answering.
 	 *
-	 * This says nothing about the basket. Whether Kortalán will finance a particular amount is
-	 * decided when the payment is started, and a refusal there is shown to the shopper.
-	 *
 	 * @since 2.3.0
+	 *
+	 * @param int    $amount   Amount to pay, in minor units.
+	 * @param string $currency ISO currency code.
 	 * @return bool
 	 */
-	public static function is_available(): bool {
+	public static function is_available( int $amount, string $currency ): bool {
 		$terminal = WC_Straumur_Settings::get_kortalan_terminal_identifier();
-		if ( '' === $terminal ) {
+		if ( '' === $terminal || $amount <= 0 || '' === $currency ) {
 			return false;
 		}
 
-		$cache_key = self::availability_cache_key();
+		$cache_key = self::availability_cache_key( $amount, $currency );
 		$cached    = get_transient( $cache_key );
 
 		if ( 'yes' === $cached || 'no' === $cached ) {
@@ -145,10 +159,13 @@ final class WC_Straumur_Kortalan {
 		}
 
 		$api      = new WC_Straumur_API();
-		$response = $api->get_payment_methods( $terminal );
+		$response = $api->get_payment_methods( $terminal, $amount, $currency );
 
 		if ( ! is_array( $response ) ) {
-			set_transient( $cache_key, 'no', self::AVAILABILITY_ERROR_TTL );
+			// A refusal with an error code is an answer (the amount is below the minimum, say).
+			// Without one Straumur did not answer, and is asked again sooner.
+			$refused = '' !== $api->get_last_error_code();
+			set_transient( $cache_key, 'no', $refused ? self::UNAVAILABLE_TTL : self::AVAILABILITY_ERROR_TTL );
 			return false;
 		}
 
@@ -161,6 +178,8 @@ final class WC_Straumur_Kortalan {
 	/**
 	 * Whether a payment methods response lists Kortalán.
 	 *
+	 * Each entry is an object shaped after Adyen's /paymentMethods: { type, name, brands? }.
+	 *
 	 * @since 2.3.0
 	 *
 	 * @param mixed $response Decoded response, or false.
@@ -172,7 +191,7 @@ final class WC_Straumur_Kortalan {
 		}
 
 		foreach ( $response['paymentMethods'] as $method ) {
-			if ( is_string( $method ) && 0 === strcasecmp( $method, self::STORE_PAYMENT_METHOD ) ) {
+			if ( is_array( $method ) && isset( $method['type'] ) && is_string( $method['type'] ) && 0 === strcasecmp( $method['type'], self::PAYMENT_METHOD_TYPE ) ) {
 				return true;
 			}
 		}
@@ -181,17 +200,25 @@ final class WC_Straumur_Kortalan {
 	}
 
 	/**
-	 * Transient name of the availability answer for the Kortalán terminal.
+	 * Transient name of the availability answer for an amount on the Kortalán terminal.
 	 *
 	 * @since 2.3.0
+	 *
+	 * @param int    $amount   Amount to pay, in minor units.
+	 * @param string $currency ISO currency code.
 	 * @return string
 	 */
-	public static function availability_cache_key(): string {
+	public static function availability_cache_key( int $amount, string $currency ): string {
+		$generation = get_option( self::AVAILABILITY_GENERATION_OPTION, 0 );
+
 		$scope = implode(
 			'|',
 			array(
 				WC_Straumur_Settings::get_kortalan_terminal_identifier(),
 				WC_Straumur_Settings::is_test_mode() ? 'test' : 'live',
+				strtoupper( $currency ),
+				(string) $amount,
+				is_scalar( $generation ) ? (string) $generation : '0',
 			)
 		);
 
@@ -199,17 +226,26 @@ final class WC_Straumur_Kortalan {
 	}
 
 	/**
-	 * Forget the availability answer, so Straumur is asked again the next time it matters.
+	 * Forget every availability answer, so Straumur is asked again the next time it matters.
+	 *
+	 * The cached answers are left to expire: they can no longer be reached.
 	 *
 	 * @since 2.3.0
 	 * @return void
 	 */
 	public static function forget_availability(): void {
-		delete_transient( self::availability_cache_key() );
+		$generation = get_option( self::AVAILABILITY_GENERATION_OPTION, 0 );
+
+		update_option( self::AVAILABILITY_GENERATION_OPTION, ( is_numeric( $generation ) ? (int) $generation : 0 ) + 1 );
 	}
 
 	/**
 	 * What a status answer means for the order.
+	 *
+	 * Straumur answers Completed, New or Expired. New is every session that is neither paid nor
+	 * expired: the shopper may still be applying, or Kortalán refused and the shopper is on the
+	 * Straumur page that offers Kortalán again. A refusal is therefore never final before the
+	 * session expires.
 	 *
 	 * @since 2.3.0
 	 *
@@ -226,13 +262,9 @@ final class WC_Straumur_Kortalan {
 				return self::OUTCOME_PAID;
 
 			case 'expired':
-			case 'refused':
-			case 'cancelled':
-			case 'failed':
 				return self::OUTCOME_FAILED;
 
 			case 'new':
-			case 'inprogress':
 				return self::OUTCOME_WAITING;
 
 			default:
