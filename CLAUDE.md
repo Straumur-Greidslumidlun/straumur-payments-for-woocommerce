@@ -65,7 +65,10 @@ straumur-payments-for-woocommerce/
 │   ├── class-wc-straumur-settings.php           # Settings fields, getters, payment logo registry
 │   ├── class-wc-straumur-order-handler.php      # Order lifecycle management
 │   ├── class-wc-straumur-return-guard.php       # Accepts a return from Hosted Checkout only for the order's own session and key
+│   ├── class-wc-straumur-kortalan-gateway.php   # Second gateway "Straumur Kortalán" (id straumur_kortalan): straight to the Kortalán application
+│   ├── class-wc-straumur-kortalan.php           # Kortalán availability per amount (cached), status outcomes, follow-up check of pending orders
 │   ├── class-wc-straumur-block-support.php      # WooCommerce blocks integration
+│   ├── class-wc-straumur-kortalan-block-support.php # Blocks integration for the Kortalán option (same script)
 │   ├── class-wc-straumur-webhook-handler.php    # Webhook processing
 │   └── class-wc-straumur-log-redactor.php       # Allow-list for everything written to logs
 ├── src/                                     # JavaScript source files
@@ -88,6 +91,17 @@ straumur-payments-for-woocommerce/
 - Handles payment processing, redirects, and form fields
 - Supports subscriptions, blocks, and various WooCommerce features
 - Manages order creation and payment session initialization
+
+#### 1b. Straumur Kortalán Gateway (`WC_Straumur_Kortalan_Gateway`, since 2.3.0)
+- A separate payment option with its own on/off, title and description (`woocommerce_straumur_kortalan_settings`); API key, HMAC key and test mode come from the Straumur Payments settings and apply whether or not that gateway is enabled, so a shop can offer Kortalán alone
+- Terminal: always read it with `WC_Straumur_Settings::get_kortalan_terminal_identifier()` (the optional Kortalán Terminal Identifier, falling back to the Payment Page Terminal Identifier), never `get_terminal_identifier()`, in Kortalán code
+- `is_available()` asks Straumur whether Kortalán can be offered for the amount to pay (`WC_Straumur_Kortalan::is_available( $amount, $currency )`): `POST paymentmethods { terminalIdentifier, amount, currency }` (SD-4133) answers `paymentMethods: [ { type, name, brands? } ]`, and lists `type: "kortalan"` only when the store has Kortalán and Kortalán will finance that amount. The amount is the basket total, or the order total on the pay page; with nothing to pay the option is not listed. The answer is cached in a transient per terminal, mode, currency and amount; anything but an explicit yes hides the option. `forget_availability()` raises a counter that is part of every cache key (the transients cannot be deleted by name); saving either settings page calls it. Both checkouts list gateways from `is_available()`
+- A Kortalán payment is an ordinary hosted checkout session started with one extra field (`WC_Straumur_Kortalan::DIRECT_PAYMENT_FIELD` = `KOR`, SD-4075): Straumur starts the Kortalán payment while creating the session and answers with a Straumur URL that passes the shopper on to the Kortalán application. Refusals at start: 2040 store has no Kortalán, 2042 amount not financed, 2043 Kortalán rejected it, 2011 no contract in the currency. Status is the same `hostedcheckout/status/{ref}` call as cards and only ever says `New`, `Completed` or `Expired`. Nothing else about a Kortalán payment has an endpoint of its own
+- Straumur sends the shopper to the return URL only after an approved loan. After a refusal or a cancel the shopper stays on a Straumur page that offers Kortalán again and comes back through its back button, to the abandon URL (the return URL plus `straumur_abandoned=1`), with the session still `New` until it expires. So `New` on the abandon URL means "not completed", `New` on the return URL means "not confirmed yet, do not pay again", and only `Expired` lets the follow-up check cancel an order
+- No subscriptions, no refunds, never manual capture. The order is marked paid by whichever comes first: the webhook (`KOR` authorization), the shopper's return (`process_return()` asks Straumur for the status and calls `WC_Straumur_Kortalan::record_paid()`), or the follow-up check
+- A return whose nonce does not verify (the application ended in another browser) is routed to the right page but never writes to the order; do not turn that back into `wp_die()`
+- Follow-up checks run from Action Scheduler (`straumur_kortalan_check_order`): an early one 15 minutes after the start that only ever marks paid (`EARLY_CHECK`), then a chain after the session expires that marks a still-unpaid order paid or cancelled. A cancelled order is checked too, because WooCommerce cancels unpaid orders after its hold-stock time, usually before the session expires
+- Code that asks "is this one of our orders" must use `WC_Straumur_Settings::is_straumur_gateway()`, not `'straumur' ===`
 
 #### 2. API Layer (`WC_Straumur_API`)
 - A new instance per use (`new WC_Straumur_API()`), reading credentials from `WC_Straumur_Settings`
