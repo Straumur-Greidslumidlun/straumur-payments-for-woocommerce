@@ -17,6 +17,8 @@ use Straumur\Payments\WC_Straumur_Settings;
 use Straumur\Payments\WC_Straumur_Webhook_Handler;
 use Test_Logger;
 use WC_Order;
+use WC_Payment_Token_CC;
+use WC_Payment_Tokens;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -32,13 +34,18 @@ final class WebhookHandlerTest extends TestCase {
 	/** @var array<int, WC_Order> Orders wc_get_order() can find, by ID. */
 	private array $orders = array();
 
+	/** @var int[] IDs in $orders that are subscriptions. */
+	private array $subscriptions = array();
+
 	private Test_Logger $logger;
 
 	protected function setUp(): void {
 		parent::setUp();
 		Monkey\setUp();
 
-		$this->orders = array();
+		$this->orders        = array();
+		$this->subscriptions = array();
+		WC_Payment_Tokens::reset();
 		$this->logger = new Test_Logger();
 		$this->use_settings( array( 'hmac_key' => self::HMAC_KEY ) );
 
@@ -71,6 +78,11 @@ final class WebhookHandlerTest extends TestCase {
 				'wc_get_order'        => function ( $id ) {
 					return $this->orders[ $id ] ?? false;
 				},
+				// WooCommerce Subscriptions: a subscription is an order of its own type.
+				'wcs_is_subscription' => function ( $order ) {
+					return $order instanceof WC_Order && in_array( $order->get_id(), $this->subscriptions, true );
+				},
+				'update_user_meta'    => true,
 			)
 		);
 	}
@@ -340,8 +352,213 @@ final class WebhookHandlerTest extends TestCase {
 	}
 
 	// -----------------------------------------------------------------
+	// A customer changes the card on a subscription: the card is saved, nothing is paid.
+	// -----------------------------------------------------------------
+
+	public function test_card_change_saves_the_new_card_and_leaves_the_subscription_alone(): void {
+		$subscription = $this->subscription( 2001 );
+		$old_card     = $this->saved_card( 7, 'TOKEN-OLD-CARD', true );
+
+		$response = $this->send( $this->tokenization( 2001 ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertArrayNotHasKey( 'ignored', $response->get_data() );
+
+		$cards = WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' );
+		$this->assertCount( 2, $cards );
+		$new_card = end( $cards );
+		$this->assertSame( 'TOKEN-NEW-CARD', $new_card->get_token() );
+		$this->assertSame( '2222', $new_card->get_last4() );
+		$this->assertTrue( $new_card->is_default() );
+		$this->assertFalse( $old_card->is_default() );
+
+		$this->assertFalse( $subscription->paid );
+		$this->assertSame( 'active', $subscription->get_status() );
+		$this->assertCount( 1, $subscription->notes );
+		$this->assertStringContainsString( 'card ending in 2222', $subscription->notes[0] );
+	}
+
+	public function test_zero_amount_authorization_of_a_card_change_is_not_a_payment(): void {
+		$subscription = $this->subscription( 2002 );
+
+		$payload = $this->event(
+			array(
+				'merchantReference' => '2002',
+				'amount'            => '0',
+			)
+		);
+
+		$response = $this->send( $payload );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertFalse( $subscription->paid );
+		$this->assertSame( 'active', $subscription->get_status() );
+		$this->assertSame( array(), $subscription->notes );
+		$this->assertSame( '', $subscription->get_meta( '_straumur_last_webhook' ) );
+	}
+
+	public function test_refused_card_change_keeps_the_old_card(): void {
+		$subscription = $this->subscription( 2003 );
+		$old_card     = $this->saved_card( 7, 'TOKEN-OLD-CARD', true );
+
+		$payload = $this->event(
+			array(
+				'merchantReference' => '2003',
+				'amount'            => '0',
+				'success'           => 'false',
+				'reason'            => 'Refused',
+			)
+		);
+
+		$response = $this->send( $payload );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertSame( 'active', $subscription->get_status() );
+		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+		$this->assertTrue( $old_card->is_default() );
+		$this->assertStringContainsString( 'refused: Refused', $subscription->notes[0] );
+		$this->assertSame( '', $subscription->get_meta( '_straumur_last_failure' ) );
+	}
+
+	public function test_event_from_another_session_does_not_touch_a_subscription(): void {
+		// A payment from another channel whose reference happens to equal the subscription's ID.
+		$subscription = $this->subscription( 2004 );
+
+		$payload = $this->tokenization( 2004, array( 'checkoutReference' => 'deadbeef-0000-4000-8000-000000000009' ) );
+
+		$this->assert_ignored( $this->send( $payload ) );
+		$this->assertSame( array(), WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+		$this->assertSame( array(), $subscription->notes );
+		$this->assertSame( 0, $subscription->saves );
+		$this->assertStringContainsString( 'Ignored webhook (not_the_card_change_session)', $this->logger->text() );
+	}
+
+	public function test_event_for_a_subscription_without_a_card_change_is_ignored(): void {
+		$subscription = $this->subscription( 2005, '' );
+
+		$this->assert_ignored( $this->send( $this->tokenization( 2005 ) ) );
+		$this->assertSame( array(), WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+		$this->assertSame( array(), $subscription->notes );
+	}
+
+	public function test_card_change_delivered_twice_saves_one_card(): void {
+		$subscription = $this->subscription( 2006 );
+
+		$this->send( $this->tokenization( 2006 ) );
+		$response = $this->send( $this->tokenization( 2006 ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+		$this->assertCount( 1, $subscription->notes );
+	}
+
+	public function test_card_change_log_holds_no_token(): void {
+		$this->subscription( 2007 );
+
+		$this->send( $this->tokenization( 2007 ) );
+
+		$this->assertStringNotContainsString( 'TOKEN-NEW-CARD', $this->logger->text() );
+	}
+
+	// -----------------------------------------------------------------
+	// Saving a card with an order (first purchase, or a renewal paid by hand).
+	// -----------------------------------------------------------------
+
+	public function test_card_saved_with_an_order_becomes_the_default(): void {
+		$order              = new WC_Order( 3001 );
+		$order->user_id     = 7;
+		$this->orders[3001] = $order;
+		$old_card           = $this->saved_card( 7, 'TOKEN-OLD-CARD', true );
+
+		$response = $this->send( $this->tokenization( 3001, array( 'amount' => '2900' ) ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$cards = WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' );
+		$this->assertCount( 2, $cards );
+		$this->assertTrue( end( $cards )->is_default() );
+		$this->assertFalse( $old_card->is_default() );
+	}
+
+	public function test_card_that_is_already_saved_is_not_saved_twice(): void {
+		$order              = new WC_Order( 3002 );
+		$order->user_id     = 7;
+		$this->orders[3002] = $order;
+		$newer_card         = $this->saved_card( 7, 'TOKEN-OTHER-CARD', true );
+		$same_card          = $this->saved_card( 7, 'TOKEN-NEW-CARD', false );
+
+		$response = $this->send( $this->tokenization( 3002, array( 'amount' => '2900' ) ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertCount( 2, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+		$this->assertTrue( $same_card->is_default() );
+		$this->assertFalse( $newer_card->is_default() );
+	}
+
+	// -----------------------------------------------------------------
 	// Helpers
 	// -----------------------------------------------------------------
+
+	/**
+	 * A subscription of customer 7 that a card change session was created for.
+	 *
+	 * @param int    $id                Subscription ID.
+	 * @param string $session_reference The session stored on it, '' for none.
+	 */
+	private function subscription( int $id, string $session_reference = 'c0ffee00-0000-4000-8000-000000000001' ): WC_Order {
+		$subscription          = new WC_Order( $id );
+		$subscription->user_id = 7;
+		$subscription->update_status( 'active' );
+		if ( '' !== $session_reference ) {
+			$subscription->update_meta_data( '_straumur_checkout_reference', $session_reference );
+		}
+
+		$this->orders[ $id ]    = $subscription;
+		$this->subscriptions[] = $id;
+
+		return $subscription;
+	}
+
+	/**
+	 * A card the customer already has saved.
+	 */
+	private function saved_card( int $user_id, string $token_value, bool $is_default ): WC_Payment_Token_CC {
+		$card = new WC_Payment_Token_CC();
+		$card->set_gateway_id( 'straumur' );
+		$card->set_token( $token_value );
+		$card->set_user_id( $user_id );
+		$card->set_default( $is_default );
+		$card->save();
+
+		return $card;
+	}
+
+	/**
+	 * The tokenization event Straumur sends when a payment page saved a card.
+	 *
+	 * @param int                  $reference Order or subscription ID.
+	 * @param array<string, mixed> $overrides Top-level fields to replace.
+	 * @return array<string, mixed>
+	 */
+	private function tokenization( int $reference, array $overrides = array() ): array {
+		return $this->event(
+			array_merge(
+				array(
+					'merchantReference' => (string) $reference,
+					'amount'            => '0',
+					'reason'            => 'x:visa:03/2030',
+					'additionalData'    => array(
+						'eventType'           => 'Tokenization',
+						'paymentMethod'       => 'visa',
+						'cardSummary'         => '2222',
+						'token'               => 'TOKEN-NEW-CARD',
+						'authCode'            => 'A1B2C3',
+						'threeDAuthenticated' => 'true',
+					),
+				),
+				$overrides
+			)
+		);
+	}
 
 	/**
 	 * A successful card authorization as Straumur sends it.

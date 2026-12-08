@@ -71,6 +71,7 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 			'subscription_amount_changes',
 			'subscription_date_changes',
 			'multiple_subscriptions',
+			'subscription_payment_method_change_customer',
 		);
 
 		$this->init_form_fields();
@@ -175,12 +176,111 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 		return new WC_Straumur_API( $this->authorize_only );
 	}
 
-	private function is_subscription_renewal_checkout( int $order_id ): bool {
-		if ( ! class_exists( 'WC_Subscriptions' ) ) {
-			return false;
+	/**
+	 * Whether the "order" being paid is a subscription itself.
+	 *
+	 * WooCommerce Subscriptions calls process_payment() with the subscription's ID when the
+	 * customer changes the payment method on it. Nothing is charged then: the payment page
+	 * only saves the new card.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param mixed $order Order, subscription or ID.
+	 * @return bool
+	 */
+	private function is_card_change( $order ): bool {
+		return function_exists( 'wcs_is_subscription' ) && wcs_is_subscription( $order );
+	}
+
+	/**
+	 * Whether the page being shown is the one where a customer changes a subscription's card.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @return bool
+	 */
+	private function is_card_change_page(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only the presence of the flag is read, to decide what to display.
+		return isset( $_GET['change_payment_method'] );
+	}
+
+	/**
+	 * Show the payment box on the card change page even when the description is empty.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @return bool
+	 */
+	public function has_fields() {
+		return parent::has_fields() || $this->is_card_change_page();
+	}
+
+	/**
+	 * Tell a customer changing the card that it applies to all their subscriptions.
+	 *
+	 * The saved card belongs to the customer, not to one subscription.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @return void
+	 */
+	public function payment_fields() {
+		parent::payment_fields();
+
+		if ( $this->is_card_change_page() ) {
+			echo '<p>' . esc_html__( 'The new card will be used for all your subscriptions paid with Straumur.', 'straumur-payments-for-woocommerce' ) . '</p>';
+		}
+	}
+
+	/**
+	 * Let the rest of this request redirect to the payment page Straumur returned.
+	 *
+	 * WooCommerce Subscriptions sends the customer on with wp_safe_redirect() after a card
+	 * change, which only accepts hosts on the allowed list and otherwise falls back to the
+	 * admin. The checkout itself redirects without that check. Only an https host is added,
+	 * and only for the request that created the session.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param string $url The payment page URL from the create session response.
+	 * @return void
+	 */
+	private function allow_redirect_to( string $url ): void {
+		$host = wp_parse_url( $url, PHP_URL_HOST );
+
+		if ( 'https' !== wp_parse_url( $url, PHP_URL_SCHEME ) || ! is_string( $host ) || '' === $host ) {
+			return;
 		}
 
-		return wcs_order_contains_renewal( $order_id ) || wcs_cart_contains_renewal();
+		add_filter(
+			'allowed_redirect_hosts',
+			static function ( $hosts ) use ( $host ) {
+				$hosts   = is_array( $hosts ) ? $hosts : array();
+				$hosts[] = $host;
+
+				return $hosts;
+			}
+		);
+	}
+
+	/**
+	 * Whether the card used to pay the order must be saved for automatic renewals.
+	 *
+	 * True for the first order of a subscription, and for a renewal order the customer pays
+	 * by hand (the automatic payment failed, usually because the saved card expired or was
+	 * replaced). Without the second case the next renewal would charge the old card again.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $order_id Order ID.
+	 * @return bool
+	 */
+	private function order_saves_card( int $order_id ): bool {
+		if ( function_exists( 'wcs_order_contains_subscription' ) && wcs_order_contains_subscription( $order_id ) ) {
+			return true;
+		}
+
+		return function_exists( 'wcs_order_contains_renewal' ) && wcs_order_contains_renewal( $order_id );
 	}
 
 	private function get_order_items( WC_Order $order, int $expected_amount ): array {
@@ -238,16 +338,26 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 		// Use get_api() to obtain the API instance
 		$api = $this->get_api();
 
-		$order->update_meta_data( '_straumur_is_manual_capture', $this->authorize_only ? 'yes' : 'no' );
-		$order->save();
+		// A subscription instead of an order: the customer is changing the card on it.
+		$is_card_change = $this->is_card_change( $order );
 
-		// Convert order total to minor units.
-		$amount    = (int) round( $order->get_total() * 100 );
 		$currency  = $order->get_currency();
 		$reference = (string) $order->get_id();
 
-		// Build line items if needed.
-		$items = $this->get_order_items( $order, $amount );
+		if ( $is_card_change ) {
+			// Nothing is charged and there is nothing to capture; the session only saves the card.
+			$amount = 0;
+			$items  = array();
+		} else {
+			$order->update_meta_data( '_straumur_is_manual_capture', $this->authorize_only ? 'yes' : 'no' );
+			$order->save();
+
+			// Convert order total to minor units.
+			$amount = (int) round( $order->get_total() * 100 );
+
+			// Build line items if needed.
+			$items = $this->get_order_items( $order, $amount );
+		}
 
 		// Build return URL.
 		$return_url = add_query_arg(
@@ -260,14 +370,12 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 			home_url( '/' )
 		);
 
-		// Check if the order is a subscription.
-		$is_subscription = false;
-		if (
-			function_exists( 'wcs_order_contains_subscription' )
-			&& wcs_order_contains_subscription( $order_id )
-		) {
-			$is_subscription = true;
-		}
+		// Ask Straumur to save the card when it will be charged for renewals.
+		$is_subscription = $is_card_change || $this->order_saves_card( (int) $order_id );
+
+		// A customer who leaves the payment page without changing the card comes back through
+		// process_return() as well, which tells them the card was not changed.
+		$abandon_url = $is_card_change ? $return_url : $this->abandon_url;
 
 		// Create session with Straumur.
 		$session = $api->create_session(
@@ -277,7 +385,7 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 			$reference,
 			$items,
 			$is_subscription,
-			$this->abandon_url
+			$abandon_url
 		);
 
 		$checkout_reference = is_array( $session ) && isset( $session['checkoutReference'] )
@@ -303,6 +411,10 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 
 		// Straumur returns the Hosted Checkout URL.
 		$redirect_url = $session['url'];
+
+		if ( $is_card_change ) {
+			$this->allow_redirect_to( (string) $redirect_url );
+		}
 
 		return array(
 			'result'   => 'success',
@@ -336,6 +448,7 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 		// Retrieve the customer's default payment token for this gateway.
 		$tokens        = \WC_Payment_Tokens::get_customer_tokens( $order->get_user_id(), $this->id );
 		$default_token = null;
+		$newest_token  = null;
 
 		if ( ! empty( $tokens ) ) {
 			foreach ( $tokens as $token ) {
@@ -343,13 +456,28 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 					$default_token = $token;
 					break;
 				}
+				if ( null === $newest_token || $token->get_id() > $newest_token->get_id() ) {
+					$newest_token = $token;
+				}
 			}
+		}
+
+		// WooCommerce keeps one default card per customer across all payment methods, so a card
+		// saved with another gateway takes the default away. Fall back to the newest Straumur card.
+		if ( ! $default_token ) {
+			$default_token = $newest_token;
 		}
 
 		if ( ! $default_token ) {
 			$this->logger->error(
-				'No default token found for order ' . $order->get_id(),
+				'No saved card found for order ' . $order->get_id(),
 				$this->context
+			);
+
+			// Mark the renewal failed so the customer is asked to pay it, which saves a card.
+			$order->update_status(
+				'failed',
+				esc_html__( 'Subscription renewal failed: the customer has no saved card.', 'straumur-payments-for-woocommerce' )
 			);
 
 			return array( 'result' => 'failure' );
@@ -531,6 +659,29 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 			);
 			$checkout_url = $order->get_checkout_payment_url();
 			wp_safe_redirect( $checkout_url ? $checkout_url : wc_get_cart_url() );
+			exit;
+		}
+
+		// Back from changing the card on a subscription: nothing was paid, so there is no order
+		// to thank for. The card itself arrives with the webhook.
+		if ( $this->is_card_change( $order ) ) {
+			// WooCommerce Subscriptions queued "Payment method updated." before the customer
+			// left for the payment page. Only the outcome below is true.
+			wc_clear_notices();
+
+			if ( isset( $status_response['payfacReference'] ) ) {
+				wc_add_notice(
+					esc_html__( 'Your new card has been received and will be used for future payments of your subscription.', 'straumur-payments-for-woocommerce' ),
+					'success'
+				);
+			} else {
+				wc_add_notice(
+					esc_html__( 'Your card was not changed. Please try again.', 'straumur-payments-for-woocommerce' ),
+					'error'
+				);
+			}
+
+			wp_safe_redirect( $order->get_view_order_url() );
 			exit;
 		}
 

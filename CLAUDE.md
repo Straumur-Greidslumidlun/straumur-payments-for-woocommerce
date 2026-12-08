@@ -226,7 +226,11 @@ Add a setting by adding its field to `get_form_fields()` and a getter. Decide wh
 
 ### Subscription Support
 - Implements WooCommerce Subscriptions hooks
-- Supports renewals (token payments), cancellation, suspension and reactivation. Payment method changes are not supported (removed in 2.1.0)
+- Supports renewals (token payments), cancellation, suspension and reactivation
+- Card change by the customer (2.3.0): WooCommerce Subscriptions calls `process_payment()` with the subscription's ID; the gateway creates a zero amount session with `recurringProcessingModel`, and the webhook handler saves the card from the Tokenization event without treating anything as a payment (`handle_card_change_event()`). A webhook is only applied to a subscription when it carries the checkout reference stored on it. WooCommerce Subscriptions redirects to the payment page with `wp_safe_redirect()`, so `process_payment()` adds the payment page's host to `allowed_redirect_hosts` for that request; the abandon URL of a card change is the return URL, and `process_return()` clears the "Payment method updated." notice Subscriptions queued before the customer left
+- The checkout reference meta is never copied between an order and a subscription (`wc_subscriptions_object_data` filter)
+- A renewal order paid by hand also saves its card (`order_saves_card()`)
+- The saved card is per customer (the default Straumur token), not per subscription. Change by an admin is not supported
 - Token-based payment handling for recurring transactions
 
 ## Testing & Quality Assurance

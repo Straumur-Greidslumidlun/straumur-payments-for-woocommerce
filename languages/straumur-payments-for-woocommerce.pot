@@ -541,3 +541,29 @@ msgstr ""
 
 msgid "A refund request is already being processed for this order. Please wait a moment and try again."
 msgstr ""
+
+#: includes/class-wc-straumur-payment-gateway.php:480
+msgid "Subscription renewal failed: the customer has no saved card."
+msgstr ""
+
+#: includes/class-wc-straumur-payment-gateway.php:674
+msgid "Your new card has been received and will be used for future payments of your subscription."
+msgstr ""
+
+#: includes/class-wc-straumur-payment-gateway.php:679
+msgid "Your card was not changed. Please try again."
+msgstr ""
+
+#: includes/class-wc-straumur-payment-gateway.php:231
+msgid "The new card will be used for all your subscriptions paid with Straumur."
+msgstr ""
+
+#. translators: %s: reason the card was refused
+#: includes/class-wc-straumur-webhook-handler.php:397
+msgid "The customer tried to change the card for automatic payments, but it was refused: %s. The previous card is still in use."
+msgstr ""
+
+#. translators: %s: last four digits of the card
+#: includes/class-wc-straumur-webhook-handler.php:424
+msgid "The customer changed the card for automatic payments. The card ending in %s will be used from now on."
+msgstr ""

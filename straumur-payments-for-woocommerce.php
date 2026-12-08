@@ -145,6 +145,26 @@ function straumur_filter_customer_payment_tokens( $tokens, $customer_id ) {
 }
 
 /**
+ * Keep a payment session out of the orders and subscriptions copied from another.
+ *
+ * WooCommerce Subscriptions copies meta from the first order to its subscription, and from
+ * the subscription to every renewal order. A payment session belongs to the one order or
+ * card change it was created for and must not become the session of another: a return or
+ * a card change webhook is only accepted for the session an order was given.
+ *
+ * @since 2.3.0
+ * @param mixed $data Meta to copy, keyed by meta key.
+ * @return mixed The meta without the payment session.
+ */
+function straumur_exclude_session_from_subscription_copies( $data ) {
+	if ( is_array( $data ) ) {
+		unset( $data[ WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ] );
+	}
+
+	return $data;
+}
+
+/**
  * Initialize the Straumur Payments plugin.
  *
  * Checks if WooCommerce is active and loads the payment gateway and other classes.
@@ -196,6 +216,9 @@ function init(): void {
 		10,
 		2
 	);
+
+	// A payment session is never copied between an order and a subscription, in either direction.
+	add_filter( 'wc_subscriptions_object_data', __NAMESPACE__ . '\\straumur_exclude_session_from_subscription_copies' );
 
 	// Declare compatibility for WooCommerce Blocks (Cart and Checkout).
 	add_action(
