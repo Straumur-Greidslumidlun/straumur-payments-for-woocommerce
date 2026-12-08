@@ -51,6 +51,10 @@ class WC_Order {
 		return $this->payment_method;
 	}
 
+	public function set_payment_method( string $payment_method ): void {
+		$this->payment_method = $payment_method;
+	}
+
 	public function get_order_key(): string {
 		return 'wc_order_key' . $this->id;
 	}
@@ -261,6 +265,20 @@ class WC_Payment_Tokens {
 				$token->set_default( $id === $token_id );
 			}
 		}
+	}
+}
+
+/**
+ * The part of WooCommerce Subscriptions that moves a subscription to another payment method.
+ */
+class WC_Subscriptions_Change_Payment_Gateway {
+
+	/** @var array<int, string> New payment method per subscription ID, in call order. */
+	public static $updates = array();
+
+	public static function update_payment_method( WC_Order $subscription, string $new_payment_method ): void {
+		self::$updates[ $subscription->get_id() ] = $new_payment_method;
+		$subscription->set_payment_method( $new_payment_method );
 	}
 }
 

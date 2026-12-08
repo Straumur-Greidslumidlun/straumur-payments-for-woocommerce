@@ -315,6 +315,12 @@ class WC_Straumur_Webhook_Handler {
 		}
 
 		if ( 'straumur' !== $order->get_payment_method() ) {
+			// A subscription moves to Straumur only when the new card arrives, so the event of a
+			// card change this shop started is accepted while it is still on another method.
+			if ( self::is_subscription( $order ) && self::is_card_change_session( $order, $data ) ) {
+				return $order;
+			}
+
 			return 'other_payment_method';
 		}
 
@@ -334,10 +340,12 @@ class WC_Straumur_Webhook_Handler {
 	}
 
 	/**
-	 * Whether an event belongs to the card change session this shop created for a subscription.
+	 * Whether an event belongs to a card change session this shop created for a subscription.
 	 *
-	 * The plugin only ever uses a subscription's ID as a payment reference for that one session,
-	 * so any other event carrying the same number is a payment from another channel.
+	 * The plugin only ever uses a subscription's ID as a payment reference for card change
+	 * sessions, so any other event carrying the same number is a payment from another channel.
+	 * The last few sessions are accepted: a customer can start a second card change before
+	 * the webhook of the first arrives.
 	 *
 	 * @since 2.3.0
 	 *
@@ -346,11 +354,10 @@ class WC_Straumur_Webhook_Handler {
 	 * @return bool
 	 */
 	private static function is_card_change_session( $subscription, array $data ): bool {
-		$stored_reference = (string) $subscription->get_meta( WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META );
-		$event_reference  = isset( $data['checkoutReference'] ) && is_string( $data['checkoutReference'] )
+		$event_reference = isset( $data['checkoutReference'] ) && is_string( $data['checkoutReference'] )
 			? $data['checkoutReference'] : '';
 
-		return '' !== $stored_reference && '' !== $event_reference && hash_equals( $stored_reference, $event_reference );
+		return WC_Straumur_Return_Guard::is_card_change_reference( $subscription, $event_reference );
 	}
 
 	/**
@@ -413,6 +420,15 @@ class WC_Straumur_Webhook_Handler {
 		$token_result = self::save_token_data( $subscription, $data );
 		if ( is_wp_error( $token_result ) ) {
 			return $token_result;
+		}
+
+		// The card is saved: only now does a subscription that was paid another way move to
+		// Straumur. WooCommerce Subscriptions also tells the previous payment method.
+		if (
+			'straumur' !== $subscription->get_payment_method()
+			&& is_callable( array( '\WC_Subscriptions_Change_Payment_Gateway', 'update_payment_method' ) )
+		) {
+			\WC_Subscriptions_Change_Payment_Gateway::update_payment_method( $subscription, 'straumur' );
 		}
 
 		$card_summary = isset( $additional_data['cardSummary'] ) ? sanitize_text_field( $additional_data['cardSummary'] ) : '';
@@ -1187,11 +1203,51 @@ class WC_Straumur_Webhook_Handler {
 	}
 
 	/**
+	 * Set card type, last four digits and expiry on a saved card from a tokenization event.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Payment_Token_CC $token The card to update. The caller saves.
+	 * @param array                $data  Decoded JSON payload.
+	 * @return void
+	 */
+	private static function set_card_details( $token, array $data ): void {
+		$additional_data = isset( $data['additionalData'] ) && is_array( $data['additionalData'] )
+			? $data['additionalData'] : array();
+
+		$card_type = isset( $additional_data['paymentMethod'] )
+			? sanitize_text_field( $additional_data['paymentMethod'] ) : '';
+		$token->set_card_type( $card_type );
+
+		$last4 = isset( $additional_data['cardSummary'] )
+			? sanitize_text_field( $additional_data['cardSummary'] ) : '';
+		$token->set_last4( $last4 );
+
+		// Attempt to parse the card expiry from the "reason" field if present.
+		$expiry_month = '00';
+		$expiry_year  = '00';
+
+		if ( ! empty( $data['reason'] ) && is_string( $data['reason'] ) ) {
+			$parts = explode( ':', $data['reason'] );
+			if ( count( $parts ) >= 3 ) {
+				$expiry_parts = explode( '/', $parts[2] );
+				if ( 2 === count( $expiry_parts ) ) {
+					$expiry_month = sanitize_text_field( trim( $expiry_parts[0] ) );
+					$expiry_year  = sanitize_text_field( trim( $expiry_parts[1] ) );
+				}
+			}
+		}
+
+		$token->set_expiry_month( $expiry_month );
+		$token->set_expiry_year( $expiry_year );
+	}
+
+	/**
 	 * Save the token data from a tokenization event.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param \WC_Order $order The completed order object.
+	 * @param \WC_Order $order The order or subscription the card was saved with.
 	 * @param array     $data  Decoded JSON payload.
 	 * @return true|WP_Error True on success, WP_Error on failure.
 	 */
@@ -1225,6 +1281,12 @@ class WC_Straumur_Webhook_Handler {
 			// customer who re-enters the same card). Use the saved card instead of adding a copy.
 			foreach ( \WC_Payment_Tokens::get_customer_tokens( $user_id, 'straumur' ) as $saved_token ) {
 				if ( hash_equals( (string) $saved_token->get_token(), $token_value ) ) {
+					// A reissued card keeps its token but gets a new expiry date.
+					if ( $saved_token instanceof \WC_Payment_Token_CC ) {
+						self::set_card_details( $saved_token, $data );
+						$saved_token->save();
+					}
+
 					\WC_Payment_Tokens::set_users_default( $user_id, $saved_token->get_id() );
 					update_user_meta( $user_id, '_straumur_payment_token', $saved_token->get_id() );
 
@@ -1236,32 +1298,7 @@ class WC_Straumur_Webhook_Handler {
 
 			if ( class_exists( '\WC_Payment_Token_CC' ) ) {
 				$token = new \WC_Payment_Token_CC();
-
-				$card_type = isset( $additional_data['paymentMethod'] )
-					? sanitize_text_field( $additional_data['paymentMethod'] ) : '';
-				$token->set_card_type( $card_type );
-
-				$last4 = isset( $additional_data['cardSummary'] )
-					? sanitize_text_field( $additional_data['cardSummary'] ) : '';
-				$token->set_last4( $last4 );
-
-				// Attempt to parse the card expiry from the "reason" field if present
-				$expiry_month = '00';
-				$expiry_year  = '00';
-
-				if ( ! empty( $data['reason'] ) ) {
-					$parts = explode( ':', $data['reason'] );
-					if ( count( $parts ) >= 3 ) {
-						$expiry_parts = explode( '/', $parts[2] );
-						if ( 2 === count( $expiry_parts ) ) {
-							$expiry_month = sanitize_text_field( trim( $expiry_parts[0] ) );
-							$expiry_year  = sanitize_text_field( trim( $expiry_parts[1] ) );
-						}
-					}
-				}
-
-				$token->set_expiry_month( $expiry_month );
-				$token->set_expiry_year( $expiry_year );
+				self::set_card_details( $token, $data );
 			} else {
 				// Fallback if \WC_Payment_Token_CC is not available
 				$token = new \WC_Payment_Token();

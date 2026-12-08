@@ -452,6 +452,78 @@ final class WebhookHandlerTest extends TestCase {
 		$this->assertCount( 1, $subscription->notes );
 	}
 
+	public function test_card_change_is_kept_when_a_second_one_was_started_before_its_webhook(): void {
+		$subscription = $this->subscription( 2008 );
+		// The customer clicked Change payment again: a newer session is now the stored one.
+		$subscription->update_meta_data( '_straumur_checkout_reference', 'c0ffee00-0000-4000-8000-000000000002' );
+		\Straumur\Payments\WC_Straumur_Return_Guard::remember_card_change( $subscription, 'c0ffee00-0000-4000-8000-000000000002' );
+
+		$response = $this->send( $this->tokenization( 2008 ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertArrayNotHasKey( 'ignored', $response->get_data() );
+		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+	}
+
+	public function test_session_inherited_from_an_order_is_not_a_card_change(): void {
+		// Before 2.3.0 a subscription inherited the checkout reference of its first order.
+		$subscription = $this->subscription( 2009, '' );
+		$subscription->update_meta_data( '_straumur_checkout_reference', 'c0ffee00-0000-4000-8000-000000000001' );
+
+		$this->assert_ignored( $this->send( $this->tokenization( 2009 ) ) );
+		$this->assertSame( array(), WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+	}
+
+	public function test_subscription_paid_another_way_moves_to_straumur_when_the_card_arrives(): void {
+		\WC_Subscriptions_Change_Payment_Gateway::$updates = array();
+		$subscription                                      = $this->subscription( 2010, 'c0ffee00-0000-4000-8000-000000000001', 'other_gateway' );
+
+		$response = $this->send( $this->tokenization( 2010 ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertArrayNotHasKey( 'ignored', $response->get_data() );
+		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+		$this->assertSame( array( 2010 => 'straumur' ), \WC_Subscriptions_Change_Payment_Gateway::$updates );
+		$this->assertSame( 'straumur', $subscription->get_payment_method() );
+		$this->assertSame( 'active', $subscription->get_status() );
+	}
+
+	public function test_refused_card_leaves_a_subscription_on_its_other_payment_method(): void {
+		\WC_Subscriptions_Change_Payment_Gateway::$updates = array();
+		$subscription                                      = $this->subscription( 2011, 'c0ffee00-0000-4000-8000-000000000001', 'other_gateway' );
+
+		$payload = $this->tokenization( 2011, array( 'success' => 'false', 'reason' => 'Refused' ) );
+
+		$this->assertSame( 200, $this->status_of( $this->send( $payload ) ) );
+		$this->assertSame( array(), \WC_Subscriptions_Change_Payment_Gateway::$updates );
+		$this->assertSame( 'other_gateway', $subscription->get_payment_method() );
+		$this->assertSame( array(), WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+	}
+
+	public function test_event_for_a_subscription_paid_another_way_without_a_card_change_is_ignored(): void {
+		$subscription = $this->subscription( 2012, '', 'other_gateway' );
+
+		$this->assert_ignored( $this->send( $this->tokenization( 2012 ) ) );
+		$this->assertSame( array(), WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+		$this->assertSame( 'other_gateway', $subscription->get_payment_method() );
+		$this->assertStringContainsString( 'Ignored webhook (other_payment_method)', $this->logger->text() );
+	}
+
+	public function test_saving_a_reissued_card_again_updates_its_expiry(): void {
+		$this->subscription( 2013 );
+		$card = $this->saved_card( 7, 'TOKEN-NEW-CARD', false );
+		$card->set_expiry_month( '01' );
+		$card->set_expiry_year( '2026' );
+		$card->save();
+
+		$this->send( $this->tokenization( 2013 ) );
+
+		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
+		$this->assertSame( '03', $card->get_expiry_month() );
+		$this->assertSame( '2030', $card->get_expiry_year() );
+		$this->assertTrue( $card->is_default() );
+	}
+
 	public function test_card_change_log_holds_no_token(): void {
 		$this->subscription( 2007 );
 
@@ -504,12 +576,13 @@ final class WebhookHandlerTest extends TestCase {
 	 * @param int    $id                Subscription ID.
 	 * @param string $session_reference The session stored on it, '' for none.
 	 */
-	private function subscription( int $id, string $session_reference = 'c0ffee00-0000-4000-8000-000000000001' ): WC_Order {
-		$subscription          = new WC_Order( $id );
+	private function subscription( int $id, string $session_reference = 'c0ffee00-0000-4000-8000-000000000001', string $payment_method = 'straumur' ): WC_Order {
+		$subscription          = new WC_Order( $id, $payment_method );
 		$subscription->user_id = 7;
 		$subscription->update_status( 'active' );
 		if ( '' !== $session_reference ) {
 			$subscription->update_meta_data( '_straumur_checkout_reference', $session_reference );
+			\Straumur\Payments\WC_Straumur_Return_Guard::remember_card_change( $subscription, $session_reference );
 		}
 
 		$this->orders[ $id ]    = $subscription;

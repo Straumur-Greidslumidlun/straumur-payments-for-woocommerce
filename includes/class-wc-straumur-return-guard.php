@@ -29,6 +29,94 @@ class WC_Straumur_Return_Guard {
 	const CHECKOUT_REFERENCE_META = '_straumur_checkout_reference';
 
 	/**
+	 * Subscription meta holding the checkout references of its recent card change sessions.
+	 *
+	 * @since 2.3.0
+	 */
+	const CARD_CHANGE_REFERENCES_META = '_straumur_card_change_references';
+
+	/**
+	 * How many card change sessions of a subscription are remembered.
+	 *
+	 * @since 2.3.0
+	 */
+	const CARD_CHANGE_REFERENCES_KEPT = 5;
+
+	/**
+	 * Remember a card change session created for a subscription. The caller saves.
+	 *
+	 * A customer can start a second card change before the webhook of the first arrives, so
+	 * the last few sessions are kept, not only the newest.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $subscription The subscription.
+	 * @param string    $reference    The checkout reference of the new session.
+	 * @return void
+	 */
+	public static function remember_card_change( $subscription, string $reference ): void {
+		if ( '' === $reference ) {
+			return;
+		}
+
+		$references   = self::card_change_references( $subscription );
+		$references[] = $reference;
+		$references   = array_slice( array_values( array_unique( $references ) ), -self::CARD_CHANGE_REFERENCES_KEPT );
+
+		$subscription->update_meta_data( self::CARD_CHANGE_REFERENCES_META, $references );
+	}
+
+	/**
+	 * Whether a checkout reference is one of the card change sessions this shop created for a subscription.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $subscription The subscription.
+	 * @param string    $reference    The checkout reference to look for.
+	 * @return bool
+	 */
+	public static function is_card_change_reference( $subscription, string $reference ): bool {
+		if ( '' === $reference ) {
+			return false;
+		}
+
+		$found = false;
+		foreach ( self::card_change_references( $subscription ) as $known ) {
+			// No early exit: every stored reference is compared.
+			if ( hash_equals( $known, $reference ) ) {
+				$found = true;
+			}
+		}
+
+		return $found;
+	}
+
+	/**
+	 * The card change references stored on a subscription.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $subscription The subscription.
+	 * @return string[]
+	 */
+	private static function card_change_references( $subscription ): array {
+		$stored = $subscription->get_meta( self::CARD_CHANGE_REFERENCES_META );
+
+		if ( ! is_array( $stored ) ) {
+			return array();
+		}
+
+		return array_values(
+			array_filter(
+				$stored,
+				static function ( $reference ) {
+					return is_string( $reference ) && '' !== $reference;
+				}
+			)
+		);
+	}
+
+	/**
 	 * The checkout reference a return may use for an order, or '' when the return must be refused.
 	 *
 	 * @since 2.2.4
@@ -45,13 +133,15 @@ class WC_Straumur_Return_Guard {
 			return '';
 		}
 
-		if ( 'straumur' !== $order->get_payment_method() ) {
-			return '';
-		}
-
 		$stored_reference = (string) $order->get_meta( self::CHECKOUT_REFERENCE_META );
 
 		if ( '' === $stored_reference ) {
+			return '';
+		}
+
+		// A subscription only moves to Straumur once the new card has arrived, so the return
+		// from a card change is also accepted while it is still on another payment method.
+		if ( 'straumur' !== $order->get_payment_method() && ! self::is_card_change_reference( $order, $stored_reference ) ) {
 			return '';
 		}
 

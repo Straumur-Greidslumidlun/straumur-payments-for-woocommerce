@@ -349,11 +349,12 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 			$amount = 0;
 			$items  = array();
 		} else {
-			$order->update_meta_data( '_straumur_is_manual_capture', $this->authorize_only ? 'yes' : 'no' );
-			$order->save();
-
 			// Convert order total to minor units.
 			$amount = (int) round( $order->get_total() * 100 );
+
+			// A zero total (a free trial) only saves the card: the session is not a manual capture one.
+			$order->update_meta_data( '_straumur_is_manual_capture', $this->authorize_only && $amount > 0 ? 'yes' : 'no' );
+			$order->save();
 
 			// Build line items if needed.
 			$items = $this->get_order_items( $order, $amount );
@@ -407,6 +408,10 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 
 		// Remember which session belongs to this order: process_return() accepts no other.
 		$order->update_meta_data( WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META, $checkout_reference );
+		if ( $is_card_change ) {
+			// The webhook accepts the last few card change sessions, not only this one.
+			WC_Straumur_Return_Guard::remember_card_change( $order, $checkout_reference );
+		}
 		$order->save();
 
 		// Straumur returns the Hosted Checkout URL.
@@ -463,7 +468,18 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 		}
 
 		// WooCommerce keeps one default card per customer across all payment methods, so a card
-		// saved with another gateway takes the default away. Fall back to the newest Straumur card.
+		// saved with another gateway takes the default away. Fall back to the Straumur card the
+		// customer chose last, and to the newest one when that is not known.
+		if ( ! $default_token && ! empty( $tokens ) ) {
+			$chosen_id = (int) get_user_meta( $order->get_user_id(), '_straumur_payment_token', true );
+			foreach ( $tokens as $token ) {
+				if ( $chosen_id > 0 && (int) $token->get_id() === $chosen_id ) {
+					$default_token = $token;
+					break;
+				}
+			}
+		}
+
 		if ( ! $default_token ) {
 			$default_token = $newest_token;
 		}
@@ -626,6 +642,9 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 			exit;
 		}
 
+		// A subscription instead of an order: the customer is back from changing the card on it.
+		$is_card_change = $this->is_card_change( $order );
+
 		$order_key     = isset( $_GET['key'] ) ? sanitize_text_field( wp_unslash( $_GET['key'] ) ) : '';
 		$url_reference = isset( $_GET['checkoutReference'] )
 			? sanitize_text_field( wp_unslash( $_GET['checkoutReference'] ) )
@@ -652,6 +671,18 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 		$api             = $this->get_api();
 		$status_response = $api->get_session_status( $checkout_reference );
 
+		if ( ! $status_response && $is_card_change ) {
+			// Not "Payment method updated.", which WooCommerce Subscriptions queued before the
+			// customer left: the outcome is not known. A subscription has no payment page either.
+			wc_clear_notices();
+			wc_add_notice(
+				esc_html__( 'Unable to verify payment status. Please try again.', 'straumur-payments-for-woocommerce' ),
+				'error'
+			);
+			wp_safe_redirect( $order->get_view_order_url() );
+			exit;
+		}
+
 		if ( ! $status_response ) {
 			wc_add_notice(
 				esc_html__( 'Unable to verify payment status. Please try again.', 'straumur-payments-for-woocommerce' ),
@@ -664,7 +695,7 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 
 		// Back from changing the card on a subscription: nothing was paid, so there is no order
 		// to thank for. The card itself arrives with the webhook.
-		if ( $this->is_card_change( $order ) ) {
+		if ( $is_card_change ) {
 			// WooCommerce Subscriptions queued "Payment method updated." before the customer
 			// left for the payment page. Only the outcome below is true.
 			wc_clear_notices();

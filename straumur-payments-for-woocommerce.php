@@ -158,7 +158,7 @@ function straumur_filter_customer_payment_tokens( $tokens, $customer_id ) {
  */
 function straumur_exclude_session_from_subscription_copies( $data ) {
 	if ( is_array( $data ) ) {
-		unset( $data[ WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ] );
+		unset( $data[ WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ], $data[ WC_Straumur_Return_Guard::CARD_CHANGE_REFERENCES_META ] );
 	}
 
 	return $data;
@@ -213,6 +213,17 @@ function init(): void {
 	add_filter(
 		'woocommerce_get_customer_payment_tokens',
 		__NAMESPACE__ . '\\straumur_filter_customer_payment_tokens',
+		10,
+		2
+	);
+
+	// A subscription moves to Straumur when the new card arrives with the webhook, not when the
+	// customer leaves for the payment page: they may never finish there.
+	add_filter(
+		'woocommerce_subscriptions_update_payment_via_pay_shortcode',
+		static function ( $update, $new_payment_method = '' ) {
+			return 'straumur' === $new_payment_method ? false : $update;
+		},
 		10,
 		2
 	);
