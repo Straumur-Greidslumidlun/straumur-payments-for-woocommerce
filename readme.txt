@@ -2,7 +2,7 @@
 Contributors: smartmediais, straumur
 Tags: woocommerce, payments, straumur, subscriptions
 Requires at least: 5.2
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 2.2.4
 License: GPLv2 or later
@@ -93,6 +93,7 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * Fixed: Saving a card the customer already has no longer adds a second copy of it
 * Fixed: A renewal for a customer who has no saved card is marked failed, so the customer is asked to pay it. It used to stay pending
 * The card is saved per customer: a new card is used for all of the customer's Straumur subscriptions
+* Tested with WordPress 7.2
 
 = 2.2.4 =
 * Security: The page a shopper returns to after paying now accepts only the payment session the shop created for that order, and only together with the order's key. A return that does not match is refused and leaves the order unchanged
