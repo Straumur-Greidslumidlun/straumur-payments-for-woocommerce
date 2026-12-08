@@ -264,6 +264,51 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 	}
 
 	/**
+	 * Undo what WooCommerce Subscriptions records before the customer has changed the card.
+	 *
+	 * Between process_payment() and its redirect to the payment page, Subscriptions marks the
+	 * subscription as renewing automatically and queues "Payment method updated.". Neither is
+	 * true until the new card arrives with the webhook, and the customer may never finish. This
+	 * runs on that redirect: it drops the notice and puts a subscription that was renewed by
+	 * hand back that way. The webhook handler makes it automatic when the card is saved.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param string $url             The payment page URL the customer is sent to.
+	 * @param int    $subscription_id The subscription.
+	 * @param bool   $was_manual      Whether it was renewed by hand before the card change.
+	 * @return void
+	 */
+	private function hold_back_until_card_arrives( string $url, int $subscription_id, bool $was_manual ): void {
+		add_filter(
+			'wp_redirect',
+			static function ( $location ) use ( $url, $subscription_id, $was_manual ) {
+				static $done = false;
+
+				// wp_safe_redirect() cleans the address before it gets here.
+				if ( $done || ( $location !== $url && wp_sanitize_redirect( $url ) !== $location ) ) {
+					return $location;
+				}
+				$done = true;
+
+				if ( function_exists( 'wc_clear_notices' ) ) {
+					wc_clear_notices();
+				}
+
+				if ( $was_manual && function_exists( 'wcs_get_subscription' ) ) {
+					$subscription = wcs_get_subscription( $subscription_id );
+					if ( $subscription && is_callable( array( $subscription, 'set_requires_manual_renewal' ) ) ) {
+						$subscription->set_requires_manual_renewal( true );
+						$subscription->save();
+					}
+				}
+
+				return $location;
+			}
+		);
+	}
+
+	/**
 	 * Whether the card used to pay the order must be saved for automatic renewals.
 	 *
 	 * True for the first order of a subscription, and for a renewal order the customer pays
@@ -280,7 +325,23 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 			return true;
 		}
 
-		return function_exists( 'wcs_order_contains_renewal' ) && wcs_order_contains_renewal( $order_id );
+		if ( ! function_exists( 'wcs_order_contains_renewal' ) || ! wcs_order_contains_renewal( $order_id ) ) {
+			return false;
+		}
+
+		if ( ! function_exists( 'wcs_get_subscriptions_for_renewal_order' ) ) {
+			return true;
+		}
+
+		// A subscription the customer renews by hand has no use for a saved card, and the card
+		// is per customer: saving it would move their automatic subscriptions to it unasked.
+		foreach ( wcs_get_subscriptions_for_renewal_order( $order_id ) as $subscription ) {
+			if ( ! $subscription->is_manual() ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private function get_order_items( WC_Order $order, int $expected_amount ): array {
@@ -343,6 +404,11 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 
 		$currency  = $order->get_currency();
 		$reference = (string) $order->get_id();
+
+		// Read before WooCommerce Subscriptions marks the subscription as renewing automatically.
+		$was_manual = $is_card_change
+			&& is_callable( array( $order, 'get_requires_manual_renewal' ) )
+			&& true === $order->get_requires_manual_renewal();
 
 		if ( $is_card_change ) {
 			// Nothing is charged and there is nothing to capture; the session only saves the card.
@@ -419,6 +485,7 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 
 		if ( $is_card_change ) {
 			$this->allow_redirect_to( (string) $redirect_url );
+			$this->hold_back_until_card_arrives( (string) $redirect_url, (int) $order->get_id(), $was_manual );
 		}
 
 		return array(

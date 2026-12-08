@@ -55,6 +55,13 @@ class WC_Order {
 		$this->payment_method = $payment_method;
 	}
 
+	/** @var bool A subscription the customer renews by hand. */
+	public $manual = false;
+
+	public function set_requires_manual_renewal( bool $manual ): void {
+		$this->manual = $manual;
+	}
+
 	public function get_order_key(): string {
 		return 'wc_order_key' . $this->id;
 	}

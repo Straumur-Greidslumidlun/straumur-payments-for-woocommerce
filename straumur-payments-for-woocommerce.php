@@ -158,7 +158,11 @@ function straumur_filter_customer_payment_tokens( $tokens, $customer_id ) {
  */
 function straumur_exclude_session_from_subscription_copies( $data ) {
 	if ( is_array( $data ) ) {
-		unset( $data[ WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ], $data[ WC_Straumur_Return_Guard::CARD_CHANGE_REFERENCES_META ] );
+		unset(
+			$data[ WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ],
+			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_REFERENCES_META ],
+			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META ]
+		);
 	}
 
 	return $data;

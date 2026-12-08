@@ -465,6 +465,61 @@ final class WebhookHandlerTest extends TestCase {
 		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ) );
 	}
 
+	public function test_late_webhook_of_an_earlier_card_change_does_not_replace_the_later_card(): void {
+		$subscription = $this->subscription( 2014 );
+		$subscription->update_meta_data( '_straumur_checkout_reference', 'c0ffee00-0000-4000-8000-000000000002' );
+		\Straumur\Payments\WC_Straumur_Return_Guard::remember_card_change( $subscription, 'c0ffee00-0000-4000-8000-000000000002' );
+
+		// The second card change arrives first.
+		$later                               = $this->tokenization( 2014, array( 'checkoutReference' => 'c0ffee00-0000-4000-8000-000000000002' ) );
+		$later['payfacReference']            = 'PF-LATER';
+		$later['additionalData']['token']    = 'TOKEN-LATER-CARD';
+		$later['additionalData']['cardSummary'] = '3333';
+		$this->assertSame( 200, $this->status_of( $this->send( $this->event( $later ) ) ) );
+
+		// Then the retried webhook of the first.
+		$response = $this->send( $this->tokenization( 2014 ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$cards = WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' );
+		$this->assertCount( 1, $cards );
+		$this->assertSame( 'TOKEN-LATER-CARD', end( $cards )->get_token() );
+		$this->assertCount( 1, $subscription->notes );
+	}
+
+	public function test_subscription_renewed_by_hand_becomes_automatic_when_the_card_arrives(): void {
+		$subscription         = $this->subscription( 2015 );
+		$subscription->manual = true;
+
+		$this->send( $this->tokenization( 2015 ) );
+
+		$this->assertFalse( $subscription->manual );
+	}
+
+	public function test_refused_card_leaves_a_subscription_renewed_by_hand(): void {
+		$subscription         = $this->subscription( 2016 );
+		$subscription->manual = true;
+
+		$this->send( $this->tokenization( 2016, array( 'success' => 'false', 'reason' => 'Refused' ) ) );
+
+		$this->assertTrue( $subscription->manual );
+	}
+
+	public function test_saving_a_card_again_without_an_expiry_keeps_the_saved_one(): void {
+		$this->subscription( 2017 );
+		$card = $this->saved_card( 7, 'TOKEN-NEW-CARD', false );
+		$card->set_last4( '2222' );
+		$card->set_expiry_month( '01' );
+		$card->set_expiry_year( '2029' );
+		$card->save();
+
+		$this->send( $this->tokenization( 2017, array( 'reason' => '' ) ) );
+
+		$this->assertSame( '01', $card->get_expiry_month() );
+		$this->assertSame( '2029', $card->get_expiry_year() );
+		$this->assertTrue( $card->is_default() );
+	}
+
 	public function test_session_inherited_from_an_order_is_not_a_card_change(): void {
 		// Before 2.3.0 a subscription inherited the checkout reference of its first order.
 		$subscription = $this->subscription( 2009, '' );
@@ -530,6 +585,9 @@ final class WebhookHandlerTest extends TestCase {
 		$this->send( $this->tokenization( 2007 ) );
 
 		$this->assertStringNotContainsString( 'TOKEN-NEW-CARD', $this->logger->text() );
+		// Not a part of it either, nor the card's last digits.
+		$this->assertStringNotContainsString( 'TOKE', $this->logger->text() );
+		$this->assertStringNotContainsString( '2222', $this->logger->text() );
 	}
 
 	// -----------------------------------------------------------------

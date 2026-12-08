@@ -49,6 +49,24 @@ final class ReturnGuardTest extends TestCase {
 		);
 	}
 
+	public function test_return_from_an_earlier_card_change_asks_about_that_session(): void {
+		$subscription = $this->order_with_session( 34 );
+		WC_Straumur_Return_Guard::remember_card_change( $subscription, 'earlier-session' );
+		WC_Straumur_Return_Guard::remember_card_change( $subscription, self::OWN_SESSION );
+
+		$this->assertSame(
+			'earlier-session',
+			WC_Straumur_Return_Guard::bound_checkout_reference( $subscription, $subscription->get_order_key(), 'earlier-session' )
+		);
+		$this->assertSame(
+			'',
+			WC_Straumur_Return_Guard::bound_checkout_reference( $subscription, 'wrong-key', 'earlier-session' )
+		);
+		$this->assertSame( 0, WC_Straumur_Return_Guard::card_change_position( $subscription, 'earlier-session' ) );
+		$this->assertSame( 1, WC_Straumur_Return_Guard::card_change_position( $subscription, self::OWN_SESSION ) );
+		$this->assertSame( -1, WC_Straumur_Return_Guard::card_change_position( $subscription, self::OTHER_SESSION ) );
+	}
+
 	public function test_only_the_last_card_change_sessions_are_remembered(): void {
 		$subscription = new WC_Order( 33 );
 		for ( $i = 1; $i <= 7; $i++ ) {

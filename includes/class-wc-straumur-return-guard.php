@@ -43,6 +43,13 @@ class WC_Straumur_Return_Guard {
 	const CARD_CHANGE_REFERENCES_KEPT = 5;
 
 	/**
+	 * Subscription meta holding the checkout reference of the card change whose card was saved last.
+	 *
+	 * @since 2.3.0
+	 */
+	const CARD_CHANGE_APPLIED_META = '_straumur_card_change_applied';
+
+	/**
 	 * Remember a card change session created for a subscription. The caller saves.
 	 *
 	 * A customer can start a second card change before the webhook of the first arrives, so
@@ -92,6 +99,21 @@ class WC_Straumur_Return_Guard {
 	}
 
 	/**
+	 * Where a card change session comes in the order the customer started them.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $subscription The subscription.
+	 * @param string    $reference    The checkout reference to look for.
+	 * @return int Position from 0 (oldest remembered), or -1 when not remembered.
+	 */
+	public static function card_change_position( $subscription, string $reference ): int {
+		$position = array_search( $reference, self::card_change_references( $subscription ), true );
+
+		return false === $position ? -1 : (int) $position;
+	}
+
+	/**
 	 * The card change references stored on a subscription.
 	 *
 	 * @since 2.3.0
@@ -137,6 +159,13 @@ class WC_Straumur_Return_Guard {
 
 		if ( '' === $stored_reference ) {
 			return '';
+		}
+
+		// A customer can finish an earlier card change after starting another (two tabs, or the
+		// back button). The return then carries that earlier session, which this shop created
+		// for the same subscription, so it is the one to ask about.
+		if ( '' !== $url_reference && self::is_card_change_reference( $order, $url_reference ) ) {
+			return $url_reference;
 		}
 
 		// A subscription only moves to Straumur once the new card has arrived, so the return
