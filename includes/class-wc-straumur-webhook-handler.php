@@ -641,6 +641,12 @@ class WC_Straumur_Webhook_Handler {
 			WC_Straumur_Kortalan::set_as_payment_method( $order );
 		}
 
+		// A refund names the payment by this reference. The shopper's return stores it too, but a
+		// shopper who never comes back leaves the webhook as the only place it arrives.
+		if ( '' !== $payfac_reference && '' === (string) $order->get_meta( '_straumur_payfac_reference' ) ) {
+			$order->update_meta_data( '_straumur_payfac_reference', $payfac_reference );
+		}
+
 		self::maybe_mark_order_paid( $order, $note );
 		return true;
 	}

@@ -291,6 +291,8 @@ final class WebhookHandlerTest extends TestCase {
 		$this->assertArrayNotHasKey( 'ignored', $response->get_data() );
 		$this->assertTrue( $order->paid );
 		$this->assertStringContainsString( 'was paid with Straumur Kortalán. Reference: PF123456789.', implode( "\n", $order->notes ) );
+		// A refund needs the reference, and this shopper may never return to the shop.
+		$this->assertSame( 'PF123456789', $order->get_meta( '_straumur_payfac_reference' ) );
 	}
 
 	public function test_kortalan_authorization_makes_an_order_woocommerce_moved_to_the_card_option_a_kortalan_order_again(): void {
