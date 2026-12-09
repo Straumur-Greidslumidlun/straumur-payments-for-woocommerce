@@ -102,6 +102,7 @@ straumur-payments-for-woocommerce/
 - A return whose nonce does not verify (the application ended in another browser) is routed to the right page but never writes to the order; do not turn that back into `wp_die()`
 - Follow-up checks run from Action Scheduler (`straumur_kortalan_check_order`): an early one 15 minutes after the start that only ever marks paid (`EARLY_CHECK`), then a chain after the session expires that marks a still-unpaid order paid or cancelled. A cancelled order is checked too, because WooCommerce cancels unpaid orders after its hold-stock time, usually before the session expires
 - Code that asks "is this one of our orders" must use `WC_Straumur_Settings::is_straumur_gateway()`, not `'straumur' ===`
+- Code that asks "which of our two gateways started this payment" must use `WC_Straumur_Return_Guard::session_gateway()`, not the order's payment method: WooCommerce moves an unpaid order to the first payment option when the shopper opens its pay page, which is where an abandoned Kortalán application returns to (seen on production with WooCommerce 11.3.1, 2026-12-09). Both gateways store the session with `remember_session()`. An order paid through a Kortalán session is set back to the Kortalán option (`WC_Straumur_Kortalan::set_as_payment_method()`)
 
 #### 2. API Layer (`WC_Straumur_API`)
 - A new instance per use (`new WC_Straumur_API()`), reading credentials from `WC_Straumur_Settings`

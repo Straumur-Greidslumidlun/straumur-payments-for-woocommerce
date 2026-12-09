@@ -634,6 +634,13 @@ class WC_Straumur_Webhook_Handler {
 			esc_html( $payfac_reference )
 		);
 
+		// An order started with the Straumur Kortalán option may have been moved to the card option
+		// while the shopper was in the application. An order started with the card option, where the
+		// shopper picked Kortalán on the payment page, stays a card option order.
+		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID === WC_Straumur_Return_Guard::session_gateway( $order ) ) {
+			WC_Straumur_Kortalan::set_as_payment_method( $order );
+		}
+
 		self::maybe_mark_order_paid( $order, $note );
 		return true;
 	}

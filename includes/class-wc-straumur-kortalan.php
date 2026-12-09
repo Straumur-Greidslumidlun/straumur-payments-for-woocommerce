@@ -314,6 +314,7 @@ final class WC_Straumur_Kortalan {
 			return false;
 		}
 
+		self::set_as_payment_method( $order );
 		$order->payment_complete( $payfac_reference );
 		$order->add_order_note(
 			sprintf(
@@ -330,6 +331,27 @@ final class WC_Straumur_Kortalan {
 		$order->save();
 
 		return true;
+	}
+
+	/**
+	 * Make Straumur Kortalán the payment method of an order that was paid with it.
+	 *
+	 * WooCommerce can move an unpaid order to another payment method while the shopper is in the
+	 * Kortalán application. A paid order must name the method that paid it: refunds and captures
+	 * from the order screen are offered by payment method. The caller saves the order.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order The order.
+	 * @return void
+	 */
+	public static function set_as_payment_method( $order ): void {
+		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID === $order->get_payment_method() ) {
+			return;
+		}
+
+		$order->set_payment_method( WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+		$order->set_payment_method_title( WC_Straumur_Settings::get_kortalan_title() );
 	}
 
 	/**
@@ -396,7 +418,11 @@ final class WC_Straumur_Kortalan {
 		$checkout_reference = (string) $checkout_reference;
 		$attempt            = max( self::EARLY_CHECK, (int) $attempt );
 
-		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID !== $order->get_payment_method() ) {
+		// The session checked below is what makes this a Kortalán payment. The order's payment
+		// method may no longer say so: WooCommerce changes it when the shopper opens the pay page.
+		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID !== WC_Straumur_Return_Guard::session_gateway( $order )
+			|| ! WC_Straumur_Settings::is_straumur_gateway( (string) $order->get_payment_method() )
+		) {
 			return;
 		}
 

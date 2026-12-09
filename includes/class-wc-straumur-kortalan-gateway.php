@@ -344,7 +344,7 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 		}
 
 		// Remember which payment belongs to this order: process_return() accepts no other.
-		$order->update_meta_data( WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META, $checkout_reference );
+		WC_Straumur_Return_Guard::remember_session( $order, $checkout_reference, $this->id );
 		$order->save();
 
 		// The shopper may close the browser in the Kortalán application. Look once early, for a loan

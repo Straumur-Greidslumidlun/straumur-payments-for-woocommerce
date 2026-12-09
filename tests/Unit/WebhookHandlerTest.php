@@ -13,6 +13,7 @@ use Brain\Monkey;
 use Brain\Monkey\Functions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Straumur\Payments\WC_Straumur_Return_Guard;
 use Straumur\Payments\WC_Straumur_Settings;
 use Straumur\Payments\WC_Straumur_Webhook_Handler;
 use Test_Logger;
@@ -290,6 +291,40 @@ final class WebhookHandlerTest extends TestCase {
 		$this->assertArrayNotHasKey( 'ignored', $response->get_data() );
 		$this->assertTrue( $order->paid );
 		$this->assertStringContainsString( 'was paid with Straumur Kortalán. Reference: PF123456789.', implode( "\n", $order->notes ) );
+	}
+
+	public function test_kortalan_authorization_makes_an_order_woocommerce_moved_to_the_card_option_a_kortalan_order_again(): void {
+		$order = new WC_Order( 1005, 'straumur' );
+		WC_Straumur_Return_Guard::remember_session( $order, 'kortalan-session-1005', 'straumur_kortalan' );
+		$this->orders[1005] = $order;
+
+		$payload                   = $this->event( array( 'merchantReference' => '1005' ) );
+		$payload['additionalData'] = array(
+			'eventType'     => 'Authorization',
+			'paymentMethod' => 'KOR',
+		);
+
+		$this->send( $payload );
+
+		$this->assertTrue( $order->paid );
+		$this->assertSame( 'straumur_kortalan', $order->get_payment_method() );
+	}
+
+	public function test_kortalan_chosen_on_the_payment_page_leaves_the_order_on_the_card_option(): void {
+		$order = new WC_Order( 1006, 'straumur' );
+		WC_Straumur_Return_Guard::remember_session( $order, 'card-session-1006', 'straumur' );
+		$this->orders[1006] = $order;
+
+		$payload                   = $this->event( array( 'merchantReference' => '1006' ) );
+		$payload['additionalData'] = array(
+			'eventType'     => 'Authorization',
+			'paymentMethod' => 'KOR',
+		);
+
+		$this->send( $payload );
+
+		$this->assertTrue( $order->paid );
+		$this->assertSame( 'straumur', $order->get_payment_method() );
 	}
 
 	public function test_numeric_merchant_reference_in_json_is_an_order_id(): void {

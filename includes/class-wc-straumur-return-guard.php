@@ -29,6 +29,50 @@ class WC_Straumur_Return_Guard {
 	const CHECKOUT_REFERENCE_META = '_straumur_checkout_reference';
 
 	/**
+	 * Order meta holding the ID of the gateway that created that session.
+	 *
+	 * The order's own payment method cannot answer this: WooCommerce can change it while the
+	 * shopper is away or after they come back (seen on the order's pay page, which a shopper
+	 * returning from an abandoned payment lands on).
+	 */
+	const SESSION_GATEWAY_META = '_straumur_session_gateway';
+
+	/**
+	 * Remember the payment session a gateway created for an order. The caller saves the order.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order              The order.
+	 * @param string    $checkout_reference The checkout reference of the new session.
+	 * @param string    $gateway_id         The gateway that created it.
+	 * @return void
+	 */
+	public static function remember_session( $order, string $checkout_reference, string $gateway_id ): void {
+		$order->update_meta_data( self::CHECKOUT_REFERENCE_META, $checkout_reference );
+		$order->update_meta_data( self::SESSION_GATEWAY_META, $gateway_id );
+	}
+
+	/**
+	 * The gateway that created the session stored on an order.
+	 *
+	 * An order whose session was created before this was recorded answers with its payment method.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order The order.
+	 * @return string Gateway ID.
+	 */
+	public static function session_gateway( $order ): string {
+		$recorded = $order->get_meta( self::SESSION_GATEWAY_META );
+
+		if ( is_string( $recorded ) && WC_Straumur_Settings::is_straumur_gateway( $recorded ) ) {
+			return $recorded;
+		}
+
+		return (string) $order->get_payment_method();
+	}
+
+	/**
 	 * The checkout reference a return may use for an order, or '' when the return must be refused.
 	 *
 	 * @since 2.2.4
@@ -47,7 +91,13 @@ class WC_Straumur_Return_Guard {
 			return '';
 		}
 
-		if ( $gateway_id !== $order->get_payment_method() ) {
+		// An order that has since been moved to another provider's payment method is left alone.
+		if ( ! WC_Straumur_Settings::is_straumur_gateway( (string) $order->get_payment_method() ) ) {
+			return '';
+		}
+
+		// The session, not the order's current payment method, decides which gateway may ask about it.
+		if ( $gateway_id !== self::session_gateway( $order ) ) {
 			return '';
 		}
 

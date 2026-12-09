@@ -298,7 +298,7 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 		}
 
 		// Remember which session belongs to this order: process_return() accepts no other.
-		$order->update_meta_data( WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META, $checkout_reference );
+		WC_Straumur_Return_Guard::remember_session( $order, $checkout_reference, $this->id );
 		$order->save();
 
 		// Straumur returns the Hosted Checkout URL.

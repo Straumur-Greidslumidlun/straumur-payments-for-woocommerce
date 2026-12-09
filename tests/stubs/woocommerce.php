@@ -21,6 +21,9 @@ class WC_Order {
 	private $payment_method;
 
 	/** @var string */
+	public $payment_method_title = '';
+
+	/** @var string */
 	private $status = 'pending';
 
 	/** @var array<string, mixed> */
@@ -49,6 +52,14 @@ class WC_Order {
 
 	public function get_payment_method(): string {
 		return $this->payment_method;
+	}
+
+	public function set_payment_method( string $payment_method ): void {
+		$this->payment_method = $payment_method;
+	}
+
+	public function set_payment_method_title( string $title ): void {
+		$this->payment_method_title = $title;
 	}
 
 	public function get_order_key(): string {

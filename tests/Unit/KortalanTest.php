@@ -238,6 +238,16 @@ final class KortalanTest extends TestCase {
 		);
 	}
 
+	public function test_order_woocommerce_moved_to_the_card_option_is_a_kortalan_order_again_when_paid(): void {
+		Functions\when( 'get_option' )->justReturn( array() );
+		$order = new WC_Order( 2003, WC_Straumur_Settings::GATEWAY_ID );
+
+		$this->assertTrue( WC_Straumur_Kortalan::record_paid( $order, 'PF779' ) );
+
+		$this->assertSame( WC_Straumur_Settings::KORTALAN_GATEWAY_ID, $order->get_payment_method() );
+		$this->assertSame( 'Straumur Kortalán', $order->payment_method_title );
+	}
+
 	public function test_order_the_webhook_already_paid_gets_no_second_note(): void {
 		$order = new WC_Order( 2002, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
 		$order->payment_complete();

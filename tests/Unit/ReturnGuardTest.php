@@ -110,6 +110,61 @@ final class ReturnGuardTest extends TestCase {
 		);
 	}
 
+	// WooCommerce moves an unpaid order to the first payment option when the shopper opens its
+	// pay page, which is where a shopper lands after an abandoned Kortalán application.
+
+	public function test_kortalan_return_is_accepted_after_woocommerce_moved_the_order_to_the_card_option(): void {
+		$order = new WC_Order( 17, 'straumur' );
+		WC_Straumur_Return_Guard::remember_session( $order, self::OWN_SESSION, 'straumur_kortalan' );
+
+		$this->assertSame(
+			self::OWN_SESSION,
+			WC_Straumur_Return_Guard::bound_checkout_reference( $order, $order->get_order_key(), self::OWN_SESSION, 'straumur_kortalan' )
+		);
+	}
+
+	public function test_card_return_is_refused_for_a_kortalan_session_on_an_order_moved_to_the_card_option(): void {
+		$order = new WC_Order( 17, 'straumur' );
+		WC_Straumur_Return_Guard::remember_session( $order, self::OWN_SESSION, 'straumur_kortalan' );
+
+		$this->assertSame(
+			'',
+			WC_Straumur_Return_Guard::bound_checkout_reference( $order, $order->get_order_key(), self::OWN_SESSION )
+		);
+	}
+
+	public function test_card_session_started_after_an_abandoned_kortalan_one_is_the_cards(): void {
+		$order = new WC_Order( 17, 'straumur' );
+		WC_Straumur_Return_Guard::remember_session( $order, self::OTHER_SESSION, 'straumur_kortalan' );
+		WC_Straumur_Return_Guard::remember_session( $order, self::OWN_SESSION, 'straumur' );
+
+		$this->assertSame(
+			self::OWN_SESSION,
+			WC_Straumur_Return_Guard::bound_checkout_reference( $order, $order->get_order_key(), self::OWN_SESSION )
+		);
+		$this->assertSame(
+			'',
+			WC_Straumur_Return_Guard::bound_checkout_reference( $order, $order->get_order_key(), self::OTHER_SESSION, 'straumur_kortalan' )
+		);
+	}
+
+	public function test_kortalan_session_on_an_order_moved_to_another_provider_is_refused(): void {
+		$order = new WC_Order( 17, 'bacs' );
+		WC_Straumur_Return_Guard::remember_session( $order, self::OWN_SESSION, 'straumur_kortalan' );
+
+		$this->assertSame(
+			'',
+			WC_Straumur_Return_Guard::bound_checkout_reference( $order, $order->get_order_key(), self::OWN_SESSION, 'straumur_kortalan' )
+		);
+	}
+
+	public function test_a_session_gateway_that_is_not_ours_is_ignored(): void {
+		$order = new WC_Order( 17, 'straumur' );
+		$order->update_meta_data( WC_Straumur_Return_Guard::SESSION_GATEWAY_META, 'bacs' );
+
+		$this->assertSame( 'straumur', WC_Straumur_Return_Guard::session_gateway( $order ) );
+	}
+
 	public function test_order_paid_with_another_gateway_is_refused(): void {
 		$order = $this->order_with_session( 17, 'bacs' );
 
