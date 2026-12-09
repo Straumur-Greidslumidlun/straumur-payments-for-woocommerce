@@ -1246,19 +1246,26 @@ class WC_Straumur_Webhook_Handler {
 		$last4     = isset( $additional_data['cardSummary'] )
 			? sanitize_text_field( $additional_data['cardSummary'] ) : '';
 
-		// The expiry comes as "x:brand:MM/YYYY" in the "reason" field.
+		// The card's own expiry is "cardExpiryDate" (MM/YYYY). The "reason" field also ends in an
+		// expiry ("x:y:MM/YYYY"), but for a card with a network token that is the token's expiry,
+		// not the one printed on the card, so it is only used when the event has nothing better.
 		$expiry_month = '';
 		$expiry_year  = '';
+		$expiry       = '';
 
-		if ( ! empty( $data['reason'] ) && is_string( $data['reason'] ) ) {
+		if ( ! empty( $additional_data['cardExpiryDate'] ) && is_string( $additional_data['cardExpiryDate'] ) ) {
+			$expiry = $additional_data['cardExpiryDate'];
+		} elseif ( ! empty( $data['reason'] ) && is_string( $data['reason'] ) ) {
 			$parts = explode( ':', $data['reason'] );
 			if ( count( $parts ) >= 3 ) {
-				$expiry_parts = explode( '/', $parts[2] );
-				if ( 2 === count( $expiry_parts ) ) {
-					$expiry_month = sanitize_text_field( trim( $expiry_parts[0] ) );
-					$expiry_year  = sanitize_text_field( trim( $expiry_parts[1] ) );
-				}
+				$expiry = $parts[2];
 			}
+		}
+
+		$expiry_parts = explode( '/', $expiry );
+		if ( 2 === count( $expiry_parts ) && ctype_digit( trim( $expiry_parts[0] ) ) && ctype_digit( trim( $expiry_parts[1] ) ) ) {
+			$expiry_month = trim( $expiry_parts[0] );
+			$expiry_year  = trim( $expiry_parts[1] );
 		}
 
 		if ( $keep_known ) {

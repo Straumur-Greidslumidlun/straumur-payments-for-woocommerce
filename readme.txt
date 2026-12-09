@@ -92,6 +92,7 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * Fixed: A failed renewal can be paid with Straumur from the checkout. WooCommerce Subscriptions only offers payment methods there that support changing the card
 * Fixed: Saving a card the customer already has no longer adds a second copy of it
 * Fixed: A renewal for a customer who has no saved card is marked failed, so the customer is asked to pay it. It used to stay pending
+* Fixed: A saved card shows the expiry date printed on the card. For some cards another date was shown under Payment methods
 * The card is saved per customer: a new card is used for all of the customer's Straumur subscriptions
 * Tested with WordPress 7.2
 

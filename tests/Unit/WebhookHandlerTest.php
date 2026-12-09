@@ -609,6 +609,37 @@ final class WebhookHandlerTest extends TestCase {
 		$this->assertFalse( $old_card->is_default() );
 	}
 
+	public function test_saved_card_gets_the_cards_own_expiry_not_the_network_tokens(): void {
+		$order              = new WC_Order( 3003 );
+		$order->user_id     = 7;
+		$this->orders[3003] = $order;
+
+		// As Straumur sends it for a card with a network token: "reason" ends in the token's expiry.
+		$this->send(
+			$this->tokenization(
+				3003,
+				array(
+					'amount'         => '2900',
+					'reason'         => 'A1B2C3:3107:06/2028',
+					'additionalData' => array(
+						'eventType'           => 'Tokenization',
+						'paymentMethod'       => 'MC',
+						'cardSummary'         => '7114',
+						'cardExpiryDate'      => '09/2029',
+						'token'               => 'TOKEN-NEW-CARD',
+						'authCode'            => 'A1B2C3',
+						'threeDAuthenticated' => 'true',
+					),
+				)
+			)
+		);
+
+		$cards = WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' );
+		$this->assertCount( 1, $cards );
+		$this->assertSame( '09', end( $cards )->get_expiry_month() );
+		$this->assertSame( '2029', end( $cards )->get_expiry_year() );
+	}
+
 	public function test_card_that_is_already_saved_is_not_saved_twice(): void {
 		$order              = new WC_Order( 3002 );
 		$order->user_id     = 7;
