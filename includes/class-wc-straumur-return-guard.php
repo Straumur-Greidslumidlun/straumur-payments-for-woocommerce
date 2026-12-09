@@ -97,7 +97,7 @@ class WC_Straumur_Return_Guard {
 		}
 
 		// The session, not the order's current payment method, decides which gateway may ask about it.
-		if ( $gateway_id !== self::session_gateway( $order ) ) {
+		if ( self::session_gateway( $order ) !== $gateway_id ) {
 			return '';
 		}
 
