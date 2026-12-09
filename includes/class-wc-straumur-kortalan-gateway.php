@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * API key, HMAC key and test mode are those of the Straumur Payments gateway, and so is the
  * terminal unless the Kortalán settings name another. The option works with that gateway
  * switched on or off. Kortalán is a loan: there are no subscriptions or saved payment details,
- * nothing to capture later, and refunds are not offered from WooCommerce.
+ * nothing to capture later, and a refund is always of the whole payment.
  *
  * @since 2.3.0
  */
@@ -59,7 +59,7 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 		$this->method_description = esc_html__( 'Offer Straumur Kortalán as its own payment option. Shoppers go straight to the Kortalán application.', 'straumur-payments-for-woocommerce' );
 		$this->has_fields         = false;
 		$this->icon               = STRAUMUR_PAYMENTS_PLUGIN_URL . 'assets/images/kortalan.svg';
-		$this->supports           = array( 'products' );
+		$this->supports           = array( 'products', 'refunds' );
 
 		$this->init_form_fields();
 		$this->init_settings();
@@ -472,5 +472,25 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 		$checkout_url = $order->get_checkout_payment_url();
 		wp_safe_redirect( $checkout_url ? $checkout_url : wc_get_cart_url() );
 		exit;
+	}
+
+	/**
+	 * Refund an order from the order screen. Kortalán refunds a payment once and in full.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int        $order_id The order ID.
+	 * @param float|null $amount   The amount to refund, or null for the whole order.
+	 * @param string     $reason   The reason for the refund.
+	 * @return true|\WP_Error True when Straumur accepted the request.
+	 */
+	public function process_refund( $order_id, $amount = null, $reason = '' ) {
+		$order = wc_get_order( $order_id );
+
+		if ( ! $order instanceof \WC_Order ) {
+			return new \WP_Error( 'invalid_order', __( 'Order not found.', 'straumur-payments-for-woocommerce' ) );
+		}
+
+		return WC_Straumur_Kortalan::refund( $order, null === $amount ? null : (float) $amount, (string) $reason );
 	}
 }

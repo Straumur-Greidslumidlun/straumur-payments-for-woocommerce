@@ -327,6 +327,38 @@ final class WebhookHandlerTest extends TestCase {
 		$this->assertSame( 'straumur', $order->get_payment_method() );
 	}
 
+	public function test_kortalan_refund_event_confirms_the_refund_requested_from_the_order(): void {
+		$order              = new WC_Order( 1007, 'straumur_kortalan' );
+		$this->orders[1007] = $order;
+		$order->update_meta_data(
+			'_straumur_pending_refunds',
+			array( array( 'response_identifier' => 'resp-1', 'amount' => 5020000, 'requested_at' => '2026-11-09 11:00:00' ) )
+		);
+		$order->update_meta_data( '_straumur_refund_requested', 'yes' );
+
+		// Straumur sends the amount of a Kortalán refund as it books it, which may be negative.
+		$payload                   = $this->event(
+			array(
+				'merchantReference' => '1007',
+				'payfacReference'   => 'KOR-REFUND-1',
+				'amount'            => '-5020000',
+			)
+		);
+		$payload['additionalData'] = array(
+			'eventType'               => 'Refund',
+			'paymentMethod'           => 'KOR',
+			'paymentMethodType'       => 'Kortalan',
+			'originalPayfacReference' => 'PF1007',
+		);
+
+		$response = $this->send( $payload );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertArrayNotHasKey( 'ignored', $response->get_data() );
+		$this->assertSame( '', $order->get_meta( '_straumur_pending_refunds' ) );
+		$this->assertStringContainsString( 'Refund of 50.200 ISK confirmed by Straumur. Reference: KOR-REFUND-1.', implode( "\n", $order->notes ) );
+	}
+
 	public function test_numeric_merchant_reference_in_json_is_an_order_id(): void {
 		$order              = new WC_Order( 1002 );
 		$this->orders[1002] = $order;

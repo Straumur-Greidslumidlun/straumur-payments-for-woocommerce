@@ -88,7 +88,7 @@ These details are available from the Straumur merchant dashboard at [https://thj
 - **Title** *(Optional)*: Display name shown at checkout. Defaults to Straumur Kortalán.
 - **Description** *(Optional)*: Short description shown to customers.
 
-Subscriptions cannot be paid with Straumur Kortalán, and Straumur Kortalán orders cannot be refunded from WooCommerce.
+Subscriptions cannot be paid with Straumur Kortalán. A Straumur Kortalán order can be refunded from the WooCommerce order screen, but only in full: Kortalán does not support partial refunds.
 
 All credentials available at [https://thjonustuvefur.straumur.is/](https://thjonustuvefur.straumur.is/) upon registration.
 
@@ -102,6 +102,7 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * The Straumur Kortalán option is only shown when Straumur has Kortalán enabled for the terminal and Kortalán will finance the order amount. Kortalán orders are always captured, whatever the capture setting says
 * A Straumur Kortalán order is marked paid when the shopper returns from an approved application, without waiting for the webhook
 * An order whose shopper never returns from the Kortalán application is checked with Straumur, first after 15 minutes and again after the payment session expires, and is marked paid or cancelled. An order WooCommerce had already cancelled as unpaid is marked paid if the loan turns out to be approved, with a note asking you to check stock
+* Added: A Straumur Kortalán order can be refunded in full from the WooCommerce order screen, with the refund button or by setting the order to Refunded. Partial refunds are refused with an explanation, because Kortalán refunds a payment once and in full. The refund is confirmed by webhook, as for card payments
 
 = 2.2.4 =
 * Security: The page a shopper returns to after paying now accepts only the payment session the shop created for that order, and only together with the order's key. A return that does not match is refused and leaves the order unchanged

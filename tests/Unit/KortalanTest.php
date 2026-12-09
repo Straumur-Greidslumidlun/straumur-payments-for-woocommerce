@@ -259,6 +259,234 @@ final class KortalanTest extends TestCase {
 	}
 
 	// -----------------------------------------------------------------
+	// Refunds: once, in full, and only what Straumur accepted is recorded.
+	// -----------------------------------------------------------------
+
+	public function test_full_refund_is_sent_and_recorded_as_awaiting_confirmation(): void {
+		$this->stub_refund_functions();
+		$order = $this->paid_order( 3001, 50200.0 );
+		$api   = $this->refund_api( array( 'responseIdentifier' => 'resp-1', 'status' => 'Received' ) );
+
+		$this->assertTrue( WC_Straumur_Kortalan::refund( $order, 50200.0, 'Returned', $api ) );
+
+		$this->assertSame( array( array( '3001', 'PF3001', 5020000, 'ISK' ) ), $api->calls );
+		$pending = $order->get_meta( '_straumur_pending_refunds' );
+		$this->assertCount( 1, $pending );
+		$this->assertSame( 'resp-1', $pending[0]['response_identifier'] );
+		$this->assertSame( 5020000, $pending[0]['amount'] );
+		$this->assertSame( 'yes', $order->get_meta( '_straumur_refund_requested' ) );
+		$this->assertCount( 1, $order->notes );
+		$this->assertStringContainsString( 'Reference: resp-1. Awaiting confirmation. Reason: Returned', $order->notes[0] );
+		$this->assertSame( 1, $order->saves );
+	}
+
+	public function test_refund_without_an_amount_is_of_the_whole_order(): void {
+		$this->stub_refund_functions();
+		$order = $this->paid_order( 3002, 50010.0 );
+		$api   = $this->refund_api( array( 'responseIdentifier' => 'resp-2' ) );
+
+		$this->assertTrue( WC_Straumur_Kortalan::refund( $order, null, '', $api ) );
+
+		$this->assertSame( 5001000, $api->calls[0][2] );
+	}
+
+	public function test_partial_refund_is_refused_and_nothing_is_sent(): void {
+		$this->stub_refund_functions();
+		$order = $this->paid_order( 3003, 50200.0 );
+		$api   = $this->refund_api( array( 'responseIdentifier' => 'resp-3' ) );
+
+		$result = WC_Straumur_Kortalan::refund( $order, 100.0, '', $api );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'full_refund_only', $result->get_error_code() );
+		$this->assertStringContainsString( 'only be refunded in full', $result->get_error_message() );
+		$this->assertSame( array(), $api->calls );
+		$this->assert_order_unchanged_by_refund( $order );
+	}
+
+	public function test_second_refund_is_refused_while_the_first_awaits_confirmation(): void {
+		$this->stub_refund_functions();
+		$order = $this->paid_order( 3004, 50200.0 );
+		$api   = $this->refund_api( array( 'responseIdentifier' => 'resp-4' ) );
+		$this->assertTrue( WC_Straumur_Kortalan::refund( $order, 50200.0, '', $api ) );
+
+		$result = WC_Straumur_Kortalan::refund( $order, 50200.0, '', $api );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'duplicate_refund', $result->get_error_code() );
+		$this->assertCount( 1, $api->calls );
+		$this->assertCount( 1, $order->notes );
+	}
+
+	public function test_refund_request_older_than_a_day_no_longer_blocks_a_new_one(): void {
+		$this->stub_refund_functions();
+		$order = $this->paid_order( 3005, 50200.0 );
+		$order->update_meta_data(
+			'_straumur_pending_refunds',
+			array( array( 'response_identifier' => 'old', 'amount' => 5020000, 'requested_at' => gmdate( 'Y-m-d H:i:s', time() - 25 * 3600 ) ) )
+		);
+		$api = $this->refund_api( array( 'responseIdentifier' => 'resp-5' ) );
+
+		$this->assertTrue( WC_Straumur_Kortalan::refund( $order, 50200.0, '', $api ) );
+		$this->assertSame( 'resp-5', $order->get_meta( '_straumur_pending_refunds' )[0]['response_identifier'] );
+	}
+
+	/**
+	 * @return array<string, array{string, string}>
+	 */
+	public static function refused_refunds(): array {
+		return array(
+			'not the whole payment'     => array( '2049', 'only be refunded in full' ),
+			'already refunded'          => array( '2018', 'already been refunded' ),
+			'no Kortalán transaction'   => array( '2020', 'cannot be refunded yet' ),
+			'another error'             => array( '2014', 'Failed to send refund request' ),
+			'no answer from Straumur'   => array( '', 'Failed to send refund request' ),
+		);
+	}
+
+	#[DataProvider( 'refused_refunds' )]
+	public function test_refund_straumur_refuses_leaves_the_order_as_it_was( string $error_code, string $expected ): void {
+		$this->stub_refund_functions();
+		$order = $this->paid_order( 3006, 50200.0 );
+		$api   = $this->refund_api( false, $error_code );
+
+		$result = WC_Straumur_Kortalan::refund( $order, 50200.0, '', $api );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'api_error', $result->get_error_code() );
+		$this->assertStringContainsString( $expected, $result->get_error_message() );
+		$this->assertCount( 1, $api->calls );
+		$this->assert_order_unchanged_by_refund( $order );
+	}
+
+	public function test_answer_without_a_response_identifier_is_not_an_accepted_refund(): void {
+		$this->stub_refund_functions();
+		$order = $this->paid_order( 3007, 50200.0 );
+
+		$result = WC_Straumur_Kortalan::refund( $order, 50200.0, '', $this->refund_api( array( 'status' => 'Received' ) ) );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assert_order_unchanged_by_refund( $order );
+	}
+
+	public function test_order_of_the_card_option_is_not_refunded_as_kortalan(): void {
+		$this->stub_refund_functions();
+		$order        = new WC_Order( 3008, WC_Straumur_Settings::GATEWAY_ID );
+		$order->total = 50200.0;
+		$order->update_meta_data( '_straumur_payfac_reference', 'PF3008' );
+		$api = $this->refund_api( array( 'responseIdentifier' => 'resp-8' ) );
+
+		$result = WC_Straumur_Kortalan::refund( $order, 50200.0, '', $api );
+
+		$this->assertSame( 'invalid_payment_method', $result->get_error_code() );
+		$this->assertSame( array(), $api->calls );
+	}
+
+	public function test_order_without_a_straumur_reference_is_not_refunded(): void {
+		$this->stub_refund_functions();
+		$order        = new WC_Order( 3009, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+		$order->total = 50200.0;
+		$api          = $this->refund_api( array( 'responseIdentifier' => 'resp-9' ) );
+
+		$result = WC_Straumur_Kortalan::refund( $order, 50200.0, '', $api );
+
+		$this->assertSame( 'missing_reference', $result->get_error_code() );
+		$this->assertSame( array(), $api->calls );
+	}
+
+	public function test_refund_already_in_flight_for_the_order_is_not_sent_twice(): void {
+		$this->stub_refund_functions( true );
+		$order = $this->paid_order( 3010, 50200.0 );
+		$api   = $this->refund_api( array( 'responseIdentifier' => 'resp-10' ) );
+
+		$result = WC_Straumur_Kortalan::refund( $order, 50200.0, '', $api );
+
+		$this->assertSame( 'refund_in_progress', $result->get_error_code() );
+		$this->assertSame( array(), $api->calls );
+	}
+
+	/**
+	 * A paid Straumur Kortalán order with its Straumur reference.
+	 */
+	private function paid_order( int $id, float $total ): WC_Order {
+		$order        = new WC_Order( $id, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+		$order->total = $total;
+		$order->update_meta_data( '_straumur_payfac_reference', 'PF' . $id );
+
+		return $order;
+	}
+
+	/**
+	 * Stands in for WC_Straumur_API: records the refund calls and gives a fixed answer.
+	 *
+	 * @param array<string, mixed>|false $answer     What refund() returns.
+	 * @param string                     $error_code What get_last_error_code() returns.
+	 */
+	private function refund_api( $answer, string $error_code = '' ): object {
+		return new class( $answer, $error_code ) {
+			/** @var array<int, array<int, mixed>> */
+			public $calls = array();
+			/** @var mixed */
+			private $answer;
+			/** @var string */
+			private $error_code;
+
+			public function __construct( $answer, string $error_code ) {
+				$this->answer     = $answer;
+				$this->error_code = $error_code;
+			}
+
+			public function refund( string $reference, string $payfac_reference, int $amount, string $currency ) {
+				$this->calls[] = array( $reference, $payfac_reference, $amount, $currency );
+				return $this->answer;
+			}
+
+			public function get_last_error_code(): string {
+				return $this->error_code;
+			}
+		};
+	}
+
+	/**
+	 * @param bool $locked Whether another refund request for the order is running right now.
+	 */
+	private function stub_refund_functions( bool $locked = false ): void {
+		if ( ! defined( 'HOUR_IN_SECONDS' ) ) {
+			define( 'HOUR_IN_SECONDS', 3600 );
+		}
+
+		Functions\stubs(
+			array(
+				'get_transient'       => $locked,
+				'set_transient'       => true,
+				'delete_transient'    => true,
+				'sanitize_text_field' => static function ( $value ) {
+					return trim( (string) $value );
+				},
+				'current_time'        => static function () {
+					return gmdate( 'Y-m-d H:i:s' );
+				},
+				'get_gmt_from_date'   => static function ( $date, $format ) {
+					return (string) strtotime( $date . ' UTC' );
+				},
+				'wc_price'            => static function ( $amount ) {
+					return number_format( (float) $amount, 0, ',', '.' ) . ' kr.';
+				},
+				'wc_get_logger'       => static function () {
+					return new \Test_Logger();
+				},
+			)
+		);
+	}
+
+	private function assert_order_unchanged_by_refund( WC_Order $order ): void {
+		$this->assertSame( '', $order->get_meta( '_straumur_pending_refunds' ) );
+		$this->assertSame( '', $order->get_meta( '_straumur_refund_requested' ) );
+		$this->assertSame( array(), $order->notes );
+		$this->assertSame( 0, $order->saves );
+	}
+
+	// -----------------------------------------------------------------
 	// What the shopper is told when the payment cannot be started.
 	// -----------------------------------------------------------------
 
