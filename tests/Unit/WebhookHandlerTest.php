@@ -35,11 +35,23 @@ final class WebhookHandlerTest extends TestCase {
 
 	private Test_Logger $logger;
 
+	/** @var array<string, mixed> Transients. */
+	private array $transients = array();
+
+	/** @var array<int, WC_Order> Orders as another request stored them after this one read them. */
+	private array $stored_since = array();
+
+	/** @var array<int, int> How often wc_get_order() was asked for an order. */
+	private array $order_reads = array();
+
 	protected function setUp(): void {
 		parent::setUp();
 		Monkey\setUp();
 
-		$this->orders = array();
+		$this->orders       = array();
+		$this->transients   = array();
+		$this->stored_since = array();
+		$this->order_reads  = array();
 		$this->logger = new Test_Logger();
 		$this->use_settings( array( 'hmac_key' => self::HMAC_KEY ) );
 
@@ -70,7 +82,26 @@ final class WebhookHandlerTest extends TestCase {
 					return $this->logger;
 				},
 				'wc_get_order'        => function ( $id ) {
+					$id                       = (int) $id;
+					$this->order_reads[ $id ] = ( $this->order_reads[ $id ] ?? 0 ) + 1;
+
+					// The first read is the webhook finding the order; later reads see what was stored since.
+					if ( $this->order_reads[ $id ] > 1 && isset( $this->stored_since[ $id ] ) ) {
+						return $this->stored_since[ $id ];
+					}
+
 					return $this->orders[ $id ] ?? false;
+				},
+				'get_transient'       => function ( $key ) {
+					return $this->transients[ $key ] ?? false;
+				},
+				'set_transient'       => function ( $key, $value ) {
+					$this->transients[ $key ] = $value;
+					return true;
+				},
+				'delete_transient'    => function ( $key ) {
+					unset( $this->transients[ $key ] );
+					return true;
 				},
 			)
 		);
@@ -295,24 +326,79 @@ final class WebhookHandlerTest extends TestCase {
 		$this->assertSame( 'PF123456789', $order->get_meta( '_straumur_payfac_reference' ) );
 	}
 
-	public function test_kortalan_authorization_saves_the_reference_on_an_order_the_return_already_paid(): void {
-		// The shopper's return marked the order paid before Straumur had a reference to give.
-		$order = new WC_Order( 1008, 'straumur_kortalan' );
-		WC_Straumur_Return_Guard::remember_session( $order, 'kortalan-session-1008', 'straumur_kortalan' );
-		$order->payment_complete();
-		$this->orders[1008] = $order;
-		$saves              = $order->saves;
-
-		$payload                   = $this->event( array( 'merchantReference' => '1008' ) );
+	/**
+	 * A Kortalán authorization event for an order.
+	 */
+	private function kortalan_event( int $order_id ): array {
+		$payload                   = $this->event( array( 'merchantReference' => (string) $order_id ) );
 		$payload['additionalData'] = array(
 			'eventType'     => 'Authorization',
 			'paymentMethod' => 'KOR',
 		);
 
-		$this->send( $payload );
+		return $payload;
+	}
+
+	public function test_kortalan_authorization_releases_the_order_lock(): void {
+		$this->orders[1010] = new WC_Order( 1010, 'straumur_kortalan' );
+
+		$this->send( $this->kortalan_event( 1010 ) );
+
+		$this->assertTrue( $this->orders[1010]->paid );
+		$this->assertSame( array(), $this->transients );
+	}
+
+	public function test_kortalan_authorization_does_not_pay_an_order_the_return_paid_while_the_event_was_read(): void {
+		// The webhook reads the order unpaid. The shopper's return marks it paid before the webhook writes.
+		$as_the_webhook_read_it = new WC_Order( 1011, 'straumur_kortalan' );
+		$this->orders[1011]     = $as_the_webhook_read_it;
+
+		$stored = new WC_Order( 1011, 'straumur_kortalan' );
+		$stored->payment_complete();
+		$stored->update_meta_data( '_straumur_payfac_reference', 'PF-FROM-RETURN' );
+		$this->stored_since[1011] = $stored;
+
+		$response = $this->send( $this->kortalan_event( 1011 ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertFalse( $as_the_webhook_read_it->paid, 'payment_complete() is not called a second time' );
+		$this->assertSame( 'pending', $as_the_webhook_read_it->get_status() );
+		$this->assertSame( '', (string) $as_the_webhook_read_it->get_meta( '_straumur_payfac_reference' ), 'the stored reference is kept' );
+		$this->assertStringContainsString( 'was paid with Straumur Kortalán', implode( "\n", $as_the_webhook_read_it->notes ) );
+		$this->assertGreaterThan( 0, $as_the_webhook_read_it->saves, 'the event is recorded as processed' );
+	}
+
+	public function test_kortalan_authorization_does_not_complete_a_refunded_order(): void {
+		$this->use_settings( array( 'hmac_key' => self::HMAC_KEY, 'complete_order_on_payment' => 'yes' ) );
+		$order = new WC_Order( 1012, 'straumur_kortalan' );
+		$order->update_status( 'refunded' );
+		$this->orders[1012] = $order;
+
+		$this->send( $this->kortalan_event( 1012 ) );
+
+		$this->assertSame( 'refunded', $order->get_status() );
+		$this->assertFalse( $order->paid );
+	}
+
+	public function test_kortalan_authorization_saves_the_reference_on_an_order_the_return_already_paid(): void {
+		$order = new WC_Order( 1013, 'straumur_kortalan' );
+		$order->payment_complete();
+		$this->orders[1013] = $order;
+		$saves              = $order->saves;
+
+		$this->send( $this->kortalan_event( 1013 ) );
 
 		$this->assertSame( 'PF123456789', $order->get_meta( '_straumur_payfac_reference' ) );
-		$this->assertGreaterThan( $saves, $order->saves, 'the reference is written to the database' );
+		$this->assertGreaterThan( $saves, $order->saves );
+	}
+
+	public function test_waiting_for_the_order_lock_gives_up_and_leaves_the_other_requests_lock(): void {
+		$this->orders[1014] = new WC_Order( 1014, 'straumur_kortalan' );
+		$lock               = \Straumur\Payments\WC_Straumur_Kortalan::FINALIZE_LOCK_PREFIX . '1014';
+
+		$this->transients[ $lock ] = 1;
+		$this->assertFalse( \Straumur\Payments\WC_Straumur_Kortalan::lock_or_wait( 1014, 2, 1 ) );
+		$this->assertArrayHasKey( $lock, $this->transients, 'the other request keeps its lock' );
 	}
 
 	public function test_kortalan_authorization_makes_an_order_woocommerce_moved_to_the_card_option_a_kortalan_order_again(): void {

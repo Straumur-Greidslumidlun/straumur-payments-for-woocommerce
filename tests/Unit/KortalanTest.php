@@ -228,6 +228,7 @@ final class KortalanTest extends TestCase {
 		$this->stub_finishing();
 		Functions\when( 'get_option' )->justReturn( array() );
 		$order = new WC_Order( 2001, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+		$this->stored[2001] = $order;
 
 		$this->assertTrue( WC_Straumur_Kortalan::record_paid( $order, 'PF777' ) );
 
@@ -243,6 +244,7 @@ final class KortalanTest extends TestCase {
 		$this->stub_finishing();
 		Functions\when( 'get_option' )->justReturn( array() );
 		$order = new WC_Order( 2003, WC_Straumur_Settings::GATEWAY_ID );
+		$this->stored[2003] = $order;
 
 		$this->assertTrue( WC_Straumur_Kortalan::record_paid( $order, 'PF779' ) );
 
@@ -253,6 +255,7 @@ final class KortalanTest extends TestCase {
 	public function test_order_the_webhook_already_paid_gets_no_second_note(): void {
 		$this->stub_finishing();
 		$order = new WC_Order( 2002, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+		$this->stored[2002] = $order;
 		$order->payment_complete();
 
 		$this->assertFalse( WC_Straumur_Kortalan::record_paid( $order, 'PF778' ) );
@@ -465,21 +468,6 @@ final class KortalanTest extends TestCase {
 
 		// The API client waits up to 60 seconds for Straumur.
 		$this->assertGreaterThan( 60, $kept['_straumur_refund_lock_5021'] );
-	}
-
-	public function test_refunded_order_is_not_completed_when_the_shopper_opens_the_return_again(): void {
-		$this->stub_finishing();
-		$order = $this->pending_order( 5022 );
-		$order->payment_complete();
-		$order->update_status( 'refunded' );
-		// WooCommerce does not count a refunded order as paid.
-		$order->paid = false;
-
-		$this->assertFalse( WC_Straumur_Kortalan::record_paid( $order, 'PF5022' ) );
-
-		$this->assertSame( 'refunded', $order->get_status() );
-		$this->assertFalse( $order->paid );
-		$this->assertSame( array(), $order->notes );
 	}
 
 	/**
@@ -783,6 +771,59 @@ final class KortalanTest extends TestCase {
 		$this->assertTrue( $order->paid );
 		$this->assertCount( 2, $order->notes );
 		$this->assertStringContainsString( 'had been cancelled as unpaid', $order->notes[1] );
+	}
+
+	public function test_return_marks_a_cancelled_order_paid_with_a_stock_warning(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3014, 'cancelled' );
+
+		$this->assertTrue( WC_Straumur_Kortalan::record_paid( $order, 'PF44' ) );
+
+		$this->assertTrue( $order->paid );
+		$this->assertCount( 2, $order->notes );
+		$this->assertStringContainsString( 'had been cancelled as unpaid', $order->notes[1] );
+	}
+
+	// -----------------------------------------------------------------
+	// Orders that are no longer waiting for this payment.
+	// -----------------------------------------------------------------
+
+	public function test_refunded_order_is_not_completed_when_the_shopper_opens_the_return_again(): void {
+		$this->stub_finishing();
+		Functions\when( 'get_option' )->justReturn( array( 'complete_order_on_payment' => 'yes' ) );
+		$order = $this->pending_order( 3020, 'refunded' );
+		$order->update_meta_data( '_straumur_payfac_reference', 'PF50' );
+
+		$this->assertFalse( WC_Straumur_Kortalan::record_paid( $order, 'PF50' ) );
+
+		$this->assertSame( 'refunded', $order->get_status() );
+		$this->assertFalse( $order->paid );
+		$this->assertSame( array(), $order->notes );
+	}
+
+	public function test_reference_of_a_payment_made_since_is_not_replaced(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3021 );
+
+		// The shopper paid the order by card while the return waited for Straumur.
+		$order->update_meta_data( '_straumur_payfac_reference', 'CARD-REF' );
+		$order->payment_complete();
+
+		$this->assertFalse( WC_Straumur_Kortalan::record_paid( $order, 'PF51' ) );
+
+		$this->assertSame( 'CARD-REF', $order->get_meta( '_straumur_payfac_reference' ) );
+		$this->assertSame( array(), $order->notes );
+	}
+
+	public function test_order_that_cannot_be_read_again_is_not_written_from_the_earlier_copy(): void {
+		$this->stub_finishing();
+		$order = new WC_Order( 3022, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+
+		$this->assertFalse( WC_Straumur_Kortalan::record_paid( $order, 'PF52' ) );
+
+		$this->assertFalse( $order->paid );
+		$this->assertSame( '', (string) $order->get_meta( '_straumur_payfac_reference' ) );
+		$this->assertSame( array(), $this->transients, 'the lock is released' );
 	}
 
 	public function test_cancelled_order_is_checked_again_while_straumur_gives_no_answer(): void {
