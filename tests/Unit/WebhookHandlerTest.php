@@ -295,6 +295,26 @@ final class WebhookHandlerTest extends TestCase {
 		$this->assertSame( 'PF123456789', $order->get_meta( '_straumur_payfac_reference' ) );
 	}
 
+	public function test_kortalan_authorization_saves_the_reference_on_an_order_the_return_already_paid(): void {
+		// The shopper's return marked the order paid before Straumur had a reference to give.
+		$order = new WC_Order( 1008, 'straumur_kortalan' );
+		WC_Straumur_Return_Guard::remember_session( $order, 'kortalan-session-1008', 'straumur_kortalan' );
+		$order->payment_complete();
+		$this->orders[1008] = $order;
+		$saves              = $order->saves;
+
+		$payload                   = $this->event( array( 'merchantReference' => '1008' ) );
+		$payload['additionalData'] = array(
+			'eventType'     => 'Authorization',
+			'paymentMethod' => 'KOR',
+		);
+
+		$this->send( $payload );
+
+		$this->assertSame( 'PF123456789', $order->get_meta( '_straumur_payfac_reference' ) );
+		$this->assertGreaterThan( $saves, $order->saves, 'the reference is written to the database' );
+	}
+
 	public function test_kortalan_authorization_makes_an_order_woocommerce_moved_to_the_card_option_a_kortalan_order_again(): void {
 		$order = new WC_Order( 1005, 'straumur' );
 		WC_Straumur_Return_Guard::remember_session( $order, 'kortalan-session-1005', 'straumur_kortalan' );

@@ -408,6 +408,80 @@ final class KortalanTest extends TestCase {
 		$this->assertSame( array(), $api->calls );
 	}
 
+	public function test_refund_another_request_recorded_meanwhile_is_not_sent_again(): void {
+		$this->stub_refund_functions();
+		$as_this_request_read_it = $this->paid_order( 5020, 50200.0 );
+
+		// The order as stored now: the other request's refund is awaiting confirmation.
+		$stored = $this->paid_order( 5020, 50200.0 );
+		$stored->update_meta_data(
+			'_straumur_pending_refunds',
+			array(
+				array(
+					'response_identifier' => 'KRF-OTHER',
+					'amount'              => 5020000,
+					'requested_at'        => gmdate( 'Y-m-d H:i:s' ),
+				),
+			)
+		);
+		$this->stored[5020] = $stored;
+		$api                = $this->refund_api( array( 'responseIdentifier' => 'KRF-SECOND' ) );
+
+		$result = WC_Straumur_Kortalan::refund( $as_this_request_read_it, 50200.0, '', $api );
+
+		$this->assertSame( 'duplicate_refund', $result->get_error_code() );
+		$this->assertSame( array(), $api->calls );
+		$this->assert_order_unchanged_by_refund( $as_this_request_read_it );
+	}
+
+	public function test_refund_lock_outlasts_the_wait_for_straumur_and_is_released_when_the_request_fails(): void {
+		$this->stub_refund_functions();
+		$kept     = array();
+		$released = array();
+		Functions\when( 'set_transient' )->alias(
+			static function ( $key, $value, $seconds ) use ( &$kept ) {
+				$kept[ $key ] = $seconds;
+				return true;
+			}
+		);
+		Functions\when( 'delete_transient' )->alias(
+			static function ( $key ) use ( &$released ) {
+				$released[] = $key;
+				return true;
+			}
+		);
+		$api = new class() {
+			public function refund(): void {
+				throw new \RuntimeException( 'connection lost' );
+			}
+		};
+
+		try {
+			WC_Straumur_Kortalan::refund( $this->paid_order( 5021, 50200.0 ), null, '', $api );
+			$this->fail( 'the failure should reach the caller' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( array( '_straumur_refund_lock_5021' ), $released );
+		}
+
+		// The API client waits up to 60 seconds for Straumur.
+		$this->assertGreaterThan( 60, $kept['_straumur_refund_lock_5021'] );
+	}
+
+	public function test_refunded_order_is_not_completed_when_the_shopper_opens_the_return_again(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 5022 );
+		$order->payment_complete();
+		$order->update_status( 'refunded' );
+		// WooCommerce does not count a refunded order as paid.
+		$order->paid = false;
+
+		$this->assertFalse( WC_Straumur_Kortalan::record_paid( $order, 'PF5022' ) );
+
+		$this->assertSame( 'refunded', $order->get_status() );
+		$this->assertFalse( $order->paid );
+		$this->assertSame( array(), $order->notes );
+	}
+
 	/**
 	 * A paid Straumur Kortalán order with its Straumur reference.
 	 */
@@ -461,6 +535,9 @@ final class KortalanTest extends TestCase {
 		Functions\stubs(
 			array(
 				'get_transient'       => $locked,
+				'wc_get_order'        => function ( $id ) {
+					return $this->stored[ (int) $id ] ?? false;
+				},
 				'set_transient'       => true,
 				'delete_transient'    => true,
 				'sanitize_text_field' => static function ( $value ) {

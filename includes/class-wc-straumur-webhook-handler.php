@@ -648,6 +648,11 @@ class WC_Straumur_Webhook_Handler {
 		}
 
 		self::maybe_mark_order_paid( $order, $note );
+
+		// An order the shopper's return already marked paid is not saved by the lines above, and
+		// the payment reference set here is what a refund needs.
+		$order->save();
+
 		return true;
 	}
 

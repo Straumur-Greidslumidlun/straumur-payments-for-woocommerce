@@ -112,6 +112,16 @@ final class WC_Straumur_Kortalan {
 	const FINALIZE_LOCK_SECONDS = 30;
 
 	/**
+	 * Seconds a refund lock lasts when the request that took it dies. Longer than the wait for Straumur's answer.
+	 */
+	const REFUND_LOCK_SECONDS = 90;
+
+	/**
+	 * Order statuses in which an order can still be marked paid.
+	 */
+	const PAYABLE_STATUSES = array( 'pending', 'failed', 'cancelled', 'on-hold' );
+
+	/**
 	 * Seconds between two checks of the same order.
 	 */
 	const RECHECK_DELAY = 900;
@@ -386,16 +396,42 @@ final class WC_Straumur_Kortalan {
 			return new \WP_Error( 'full_refund_only', self::refund_error_message( self::ERROR_FULL_REFUND_ONLY ) );
 		}
 
-		if ( array() !== self::pending_refunds( $order ) ) {
-			return new \WP_Error( 'duplicate_refund', __( 'A refund of this order is already awaiting confirmation from Straumur. Please wait for it to be processed.', 'straumur-payments-for-woocommerce' ) );
-		}
-
-		// Two requests at the same moment: only one is sent.
+		// One request at a time, from the refund button or from the order being set to Refunded.
+		// The lock is a transient, so two requests in the same instant can both get it; Straumur
+		// refunds a Kortalán payment only once and refuses the second request (2018).
 		$lock_key = '_straumur_refund_lock_' . $order_id;
 		if ( get_transient( $lock_key ) ) {
 			return new \WP_Error( 'refund_in_progress', __( 'A refund request is already being processed for this order. Please wait a moment and try again.', 'straumur-payments-for-woocommerce' ) );
 		}
-		set_transient( $lock_key, true, 30 );
+		set_transient( $lock_key, true, self::REFUND_LOCK_SECONDS );
+
+		try {
+			return self::send_refund( $order, $payfac_reference, $refund_amount, $reason, $api );
+		} finally {
+			delete_transient( $lock_key );
+		}
+	}
+
+	/**
+	 * Send a refund request and record the answer. The caller holds the order's refund lock.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order            $order            The order.
+	 * @param string               $payfac_reference Straumur reference of the payment.
+	 * @param float                $refund_amount    The whole order amount.
+	 * @param string               $reason           The merchant's reason, for the order note.
+	 * @param WC_Straumur_API|null $api              API client, created when not given.
+	 * @return true|\WP_Error True when Straumur accepted the request.
+	 */
+	private static function send_refund( $order, string $payfac_reference, float $refund_amount, string $reason, $api ) {
+		$order_id = (int) $order->get_id();
+
+		// Read as stored now: another request may have recorded a refund since this one loaded the order.
+		$stored = self::fresh_order( $order_id );
+		if ( array() !== self::pending_refunds( $stored ? $stored : $order ) ) {
+			return new \WP_Error( 'duplicate_refund', __( 'A refund of this order is already awaiting confirmation from Straumur. Please wait for it to be processed.', 'straumur-payments-for-woocommerce' ) );
+		}
 
 		// Straumur takes every currency with two decimals.
 		$amount_minor = (int) round( $refund_amount * 100 );
@@ -403,8 +439,6 @@ final class WC_Straumur_Kortalan {
 		$response     = $api->refund( (string) $order_id, $payfac_reference, $amount_minor, (string) $order->get_currency() );
 
 		if ( ! is_array( $response ) || ! isset( $response['responseIdentifier'] ) || ! is_scalar( $response['responseIdentifier'] ) ) {
-			delete_transient( $lock_key );
-
 			$error_code = (string) $api->get_last_error_code();
 			wc_get_logger()->error(
 				sprintf( 'Straumur Kortalán refund request refused for order %d. Error code: %s', $order_id, '' === $error_code ? 'none' : $error_code ),
@@ -443,8 +477,6 @@ final class WC_Straumur_Kortalan {
 		}
 		$order->add_order_note( $note );
 		$order->save();
-
-		delete_transient( $lock_key );
 
 		wc_get_logger()->info(
 			sprintf( 'Straumur Kortalán refund request sent for order %d: amount=%d, responseIdentifier=%s', $order_id, $amount_minor, $response_identifier ),
@@ -535,7 +567,9 @@ final class WC_Straumur_Kortalan {
 			$order->update_meta_data( '_straumur_payfac_reference', $payfac_reference );
 		}
 
-		if ( $order->is_paid() ) {
+		// Paid already, or no longer waiting for a payment: a refunded order is not "paid" to
+		// WooCommerce, and a shopper who opens the return address again must not complete it.
+		if ( $order->is_paid() || ! $order->has_status( self::PAYABLE_STATUSES ) ) {
 			$order->save();
 			return false;
 		}
