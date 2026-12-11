@@ -567,3 +567,13 @@ msgstr ""
 #: includes/class-wc-straumur-webhook-handler.php:424
 msgid "The customer changed the card for automatic payments. The card ending in %s will be used from now on."
 msgstr ""
+
+#. translators: %s: last four digits of the card in use
+#: includes/class-wc-straumur-webhook-handler.php:453
+msgid "The customer changed the card for automatic payments, but has saved another card since starting this change. The card ending in %s is the one in use."
+msgstr ""
+
+#. translators: 1: last four digits of the card paid with, 2: last four digits of the card in use
+#: includes/class-wc-straumur-webhook-handler.php:1250
+msgid "Card ending in %1$s was not saved for automatic subscription payments: the customer has saved another card since starting this payment. The card ending in %2$s is the one in use."
+msgstr ""

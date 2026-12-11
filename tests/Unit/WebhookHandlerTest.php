@@ -675,8 +675,8 @@ final class WebhookHandlerTest extends TestCase {
 	/**
 	 * A subscription of customer 7 with one card change session started at a known time.
 	 */
-	private function subscription_with_change( int $id, string $reference, int $started ): WC_Order {
-		$subscription = $this->subscription( $id, '' );
+	private function subscription_with_change( int $id, string $reference, int $started, string $payment_method = 'straumur' ): WC_Order {
+		$subscription = $this->subscription( $id, '', $payment_method );
 		$subscription->update_meta_data( '_straumur_checkout_reference', $reference );
 		\Straumur\Payments\WC_Straumur_Return_Guard::remember_card_change( $subscription, $reference, $started );
 
@@ -688,10 +688,40 @@ final class WebhookHandlerTest extends TestCase {
 	 *
 	 * @return array<string, mixed>
 	 */
-	private function card_change_event( int $subscription_id, string $reference, string $token ): array {
-		$event                            = $this->tokenization( $subscription_id, array( 'checkoutReference' => $reference ) );
-		$event['payfacReference']         = 'PF-' . $token;
-		$event['additionalData']['token'] = $token;
+	private function card_change_event( int $subscription_id, string $reference, string $token, string $last4 = '2222' ): array {
+		$event                                  = $this->tokenization( $subscription_id, array( 'checkoutReference' => $reference ) );
+		$event['payfacReference']               = 'PF-' . $token;
+		$event['additionalData']['token']       = $token;
+		$event['additionalData']['cardSummary'] = $last4;
+
+		return $event;
+	}
+
+	/**
+	 * An order of customer 7 whose payment page saves the card, started at a known time.
+	 */
+	private function order_saving_a_card( int $id, int $started ): WC_Order {
+		$order          = new WC_Order( $id );
+		$order->user_id = 7;
+		if ( $started > 0 ) {
+			$order->update_meta_data( '_straumur_card_save_started', $started );
+		}
+
+		$this->orders[ $id ] = $order;
+
+		return $order;
+	}
+
+	/**
+	 * The tokenization event of a paid order, with its own card.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function order_card_event( int $order_id, string $token, string $last4 ): array {
+		$event                                  = $this->tokenization( $order_id, array( 'amount' => '2900' ) );
+		$event['payfacReference']               = 'PF-' . $token;
+		$event['additionalData']['token']       = $token;
+		$event['additionalData']['cardSummary'] = $last4;
 
 		return $event;
 	}
@@ -714,16 +744,135 @@ final class WebhookHandlerTest extends TestCase {
 		$second = $this->subscription_with_change( 2102, self::SECOND_CHANGE, 2000 );
 
 		// The card change the customer started last arrives first.
-		$this->assertSame( 200, $this->status_of( $this->send( $this->card_change_event( 2102, self::SECOND_CHANGE, 'TOKEN-SECOND' ) ) ) );
+		$this->assertSame( 200, $this->status_of( $this->send( $this->card_change_event( 2102, self::SECOND_CHANGE, 'TOKEN-SECOND', '4444' ) ) ) );
 
 		// Then the delayed webhook of the earlier one, on the other subscription.
-		$response = $this->send( $this->card_change_event( 2101, self::FIRST_CHANGE, 'TOKEN-FIRST' ) );
+		$response = $this->send( $this->card_change_event( 2101, self::FIRST_CHANGE, 'TOKEN-FIRST', '1111' ) );
 
 		$this->assertSame( 200, $this->status_of( $response ) );
 		$this->assertSame( 'TOKEN-SECOND', $this->default_card_of( 7 ) );
 		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ), 'the earlier card is not saved' );
-		$this->assertSame( array(), $first->notes );
 		$this->assertCount( 1, $second->notes );
+
+		// The note on the earlier subscription names the card in use, not the one left unsaved.
+		$this->assertCount( 1, $first->notes );
+		$this->assertStringContainsString( '4444', $first->notes[0] );
+		$this->assertStringNotContainsString( '1111', $first->notes[0] );
+		$this->assertSame( 2000, $this->user_meta[7]['_straumur_card_change_applied_started'] );
+	}
+
+	public function test_late_card_change_still_moves_its_subscription_to_straumur(): void {
+		\WC_Subscriptions_Change_Payment_Gateway::$updates = array();
+
+		// Two subscriptions the customer moves to Straumur, one renewed by hand until now.
+		$first         = $this->subscription_with_change( 2111, self::FIRST_CHANGE, 1000, 'other_gateway' );
+		$first->manual = true;
+		$this->subscription_with_change( 2112, self::SECOND_CHANGE, 2000, 'other_gateway' );
+
+		$this->assertSame( 200, $this->status_of( $this->send( $this->card_change_event( 2112, self::SECOND_CHANGE, 'TOKEN-SECOND', '4444' ) ) ) );
+		$response = $this->send( $this->card_change_event( 2111, self::FIRST_CHANGE, 'TOKEN-FIRST', '1111' ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertArrayNotHasKey( 'ignored', $response->get_data() );
+		$this->assertSame( 'TOKEN-SECOND', $this->default_card_of( 7 ), 'the later card stays' );
+		$this->assertSame(
+			array(
+				2112 => 'straumur',
+				2111 => 'straumur',
+			),
+			\WC_Subscriptions_Change_Payment_Gateway::$updates
+		);
+		$this->assertSame( 'straumur', $first->get_payment_method() );
+		$this->assertFalse( $first->manual, 'it renews automatically from now on' );
+		$this->assertSame( self::FIRST_CHANGE, $first->get_meta( '_straumur_card_change_applied' ) );
+	}
+
+	public function test_late_card_change_delivered_twice_is_noted_once(): void {
+		$first = $this->subscription_with_change( 2113, self::FIRST_CHANGE, 1000 );
+		$this->subscription_with_change( 2114, self::SECOND_CHANGE, 2000 );
+
+		$this->send( $this->card_change_event( 2114, self::SECOND_CHANGE, 'TOKEN-SECOND' ) );
+		$this->send( $this->card_change_event( 2113, self::FIRST_CHANGE, 'TOKEN-FIRST' ) );
+		$this->send( $this->card_change_event( 2113, self::FIRST_CHANGE, 'TOKEN-FIRST' ) );
+
+		$this->assertCount( 1, $first->notes );
+		$this->assertSame( 'TOKEN-SECOND', $this->default_card_of( 7 ) );
+	}
+
+	// -----------------------------------------------------------------
+	// Orders that save a card take their place among the card changes.
+	// -----------------------------------------------------------------
+
+	public function test_late_webhook_of_an_order_does_not_replace_the_card_of_a_later_card_change(): void {
+		// A renewal paid by hand, then a card change. The webhook of the renewal comes last.
+		$order = $this->order_saving_a_card( 3101, 1000 );
+		$this->subscription_with_change( 2121, self::SECOND_CHANGE, 2000 );
+
+		$this->assertSame( 200, $this->status_of( $this->send( $this->card_change_event( 2121, self::SECOND_CHANGE, 'TOKEN-SECOND', '4444' ) ) ) );
+		$response = $this->send( $this->order_card_event( 3101, 'TOKEN-RENEWAL', '3333' ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertSame( 'TOKEN-SECOND', $this->default_card_of( 7 ) );
+		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ), 'the card of the order is not saved' );
+		$this->assertSame( 2000, $this->user_meta[7]['_straumur_card_change_applied_started'] );
+
+		// The order says which card was left out and which one is in use.
+		$this->assertCount( 1, $order->notes );
+		$this->assertStringContainsString( 'was not saved', $order->notes[0] );
+		$this->assertStringContainsString( '3333', $order->notes[0] );
+		$this->assertStringContainsString( '4444', $order->notes[0] );
+	}
+
+	public function test_late_webhook_of_a_card_change_does_not_replace_the_card_saved_with_a_later_order(): void {
+		// A card change, then a renewal paid by hand. The webhook of the card change comes last.
+		$subscription = $this->subscription_with_change( 2122, self::FIRST_CHANGE, 1000 );
+		$this->order_saving_a_card( 3102, 2000 );
+
+		$this->assertSame( 200, $this->status_of( $this->send( $this->order_card_event( 3102, 'TOKEN-RENEWAL', '3333' ) ) ) );
+		$this->assertSame( 2000, $this->user_meta[7]['_straumur_card_change_applied_started'] );
+
+		$response = $this->send( $this->card_change_event( 2122, self::FIRST_CHANGE, 'TOKEN-FIRST', '1111' ) );
+
+		$this->assertSame( 200, $this->status_of( $response ) );
+		$this->assertSame( 'TOKEN-RENEWAL', $this->default_card_of( 7 ) );
+		$this->assertCount( 1, WC_Payment_Tokens::get_customer_tokens( 7, 'straumur' ), 'the earlier card is not saved' );
+		$this->assertCount( 1, $subscription->notes );
+		$this->assertStringContainsString( '3333', $subscription->notes[0] );
+	}
+
+	public function test_card_of_an_order_paid_after_a_card_change_replaces_it(): void {
+		$this->subscription_with_change( 2123, self::FIRST_CHANGE, 1000 );
+		$order = $this->order_saving_a_card( 3103, 2000 );
+
+		$this->send( $this->card_change_event( 2123, self::FIRST_CHANGE, 'TOKEN-FIRST', '1111' ) );
+		$this->send( $this->order_card_event( 3103, 'TOKEN-RENEWAL', '3333' ) );
+
+		$this->assertSame( 'TOKEN-RENEWAL', $this->default_card_of( 7 ) );
+		$this->assertSame( 2000, $this->user_meta[7]['_straumur_card_change_applied_started'] );
+		$this->assertCount( 1, $order->notes );
+		$this->assertStringContainsString( 'has been saved', $order->notes[0] );
+	}
+
+	public function test_card_of_an_order_without_a_start_time_is_still_saved(): void {
+		// A payment page opened before the update: its order has no start time.
+		$this->order_saving_a_card( 3104, 0 );
+		$this->user_meta[7]['_straumur_card_change_applied_started'] = 5000;
+
+		$this->assertSame( 200, $this->status_of( $this->send( $this->order_card_event( 3104, 'TOKEN-RENEWAL', '3333' ) ) ) );
+
+		$this->assertSame( 'TOKEN-RENEWAL', $this->default_card_of( 7 ) );
+		$this->assertSame( 5000, $this->user_meta[7]['_straumur_card_change_applied_started'], 'the order of card changes is not moved back' );
+	}
+
+	public function test_guest_order_is_never_held_back(): void {
+		$order          = $this->order_saving_a_card( 3105, 1000 );
+		$order->user_id = 0;
+		$this->user_meta[0]['_straumur_card_change_applied_started'] = 5000;
+
+		$this->assertSame( 200, $this->status_of( $this->send( $this->order_card_event( 3105, 'TOKEN-RENEWAL', '3333' ) ) ) );
+
+		$this->assertCount( 1, $order->notes );
+		$this->assertStringNotContainsString( 'was not saved', $order->notes[0] );
 	}
 
 	public function test_card_changes_on_two_subscriptions_arriving_in_order_end_on_the_later_card(): void {

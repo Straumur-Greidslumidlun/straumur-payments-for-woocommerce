@@ -435,36 +435,45 @@ class WC_Straumur_Webhook_Handler {
 			return true;
 		}
 
-		// The saved card belongs to the customer, not to this subscription. A card change the
-		// customer started later on another subscription may already have been saved.
-		$customer_id     = (int) $subscription->get_user_id();
-		$event_started   = WC_Straumur_Return_Guard::card_change_started( $subscription, $event_reference );
-		$applied_started = $customer_id > 0
-			? (int) get_user_meta( $customer_id, WC_Straumur_Return_Guard::CUSTOMER_CARD_CHANGE_META, true )
-			: 0;
+		// The saved card belongs to the customer, not to this subscription. A session the
+		// customer started later, on another subscription or for an order, may already have
+		// saved its card.
+		$customer_id   = (int) $subscription->get_user_id();
+		$event_started = WC_Straumur_Return_Guard::card_change_started( $subscription, $event_reference );
 
-		if ( $event_started > 0 && $applied_started > $event_started ) {
-			self::mark_as_processed( $subscription, $event_key );
-			$subscription->save();
+		if ( self::customer_has_later_card( $customer_id, $event_started ) ) {
+			// The later card stays. The customer did complete this card change, though, so the
+			// subscription is finished below like any other: it is paid with the card in use.
 			self::log_message(
-				sprintf( 'Card change for subscription %d: the customer has saved a card from a later card change - skipping', $subscription->get_id() )
+				sprintf( 'Card change for subscription %d: the customer has saved a card from a later session - keeping that card', $subscription->get_id() )
 			);
-			return true;
-		}
 
-		$token_result = self::save_token_data( $subscription, $data );
-		if ( is_wp_error( $token_result ) ) {
-			return $token_result;
+			$note = sprintf(
+				/* translators: %s: last four digits of the card in use */
+				esc_html__( 'The customer changed the card for automatic payments, but has saved another card since starting this change. The card ending in %s is the one in use.', 'straumur-payments-for-woocommerce' ),
+				esc_html( self::card_in_use_summary( $customer_id ) )
+			);
+		} else {
+			$token_result = self::save_token_data( $subscription, $data );
+			if ( is_wp_error( $token_result ) ) {
+				return $token_result;
+			}
+
+			self::remember_customer_card( $customer_id, $event_started );
+
+			$card_summary = isset( $additional_data['cardSummary'] ) ? sanitize_text_field( $additional_data['cardSummary'] ) : '';
+
+			$note = sprintf(
+				/* translators: %s: last four digits of the card */
+				esc_html__( 'The customer changed the card for automatic payments. The card ending in %s will be used from now on.', 'straumur-payments-for-woocommerce' ),
+				esc_html( $card_summary )
+			);
 		}
 
 		$subscription->update_meta_data( WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META, $event_reference );
 
-		if ( $customer_id > 0 && $event_started > $applied_started ) {
-			update_user_meta( $customer_id, WC_Straumur_Return_Guard::CUSTOMER_CARD_CHANGE_META, $event_started );
-		}
-
-		// The card is saved: only now does a subscription that was paid another way move to
-		// Straumur. WooCommerce Subscriptions also tells the previous payment method.
+		// The customer's card is in place: only now does a subscription that was paid another way
+		// move to Straumur. WooCommerce Subscriptions also tells the previous payment method.
 		if (
 			'straumur' !== $subscription->get_payment_method()
 			&& is_callable( array( '\WC_Subscriptions_Change_Payment_Gateway', 'update_payment_method' ) )
@@ -477,16 +486,8 @@ class WC_Straumur_Webhook_Handler {
 			$subscription->set_requires_manual_renewal( false );
 		}
 
-		$card_summary = isset( $additional_data['cardSummary'] ) ? sanitize_text_field( $additional_data['cardSummary'] ) : '';
-
 		self::mark_as_processed( $subscription, $event_key );
-		$subscription->add_order_note(
-			sprintf(
-				/* translators: %s: last four digits of the card */
-				esc_html__( 'The customer changed the card for automatic payments. The card ending in %s will be used from now on.', 'straumur-payments-for-woocommerce' ),
-				esc_html( $card_summary )
-			)
-		);
+		$subscription->add_order_note( $note );
 		$subscription->save();
 
 		return true;
@@ -634,10 +635,25 @@ class WC_Straumur_Webhook_Handler {
 		}
 
 		// If it's a tokenization event, handle the payment token save
+		$card_held_back = false;
 		if ( self::EVENT_TOKENIZATION === $event_type && ! empty( $additional_data['token'] ) ) {
-			$token_result = self::save_token_data( $order, $data );
-			if ( is_wp_error( $token_result ) ) {
-				return $token_result;
+			// The saved card belongs to the customer. A webhook that arrives late must not put the
+			// card of this order back in place of one the customer saved after starting to pay it.
+			$customer_id  = (int) $order->get_user_id();
+			$card_started = WC_Straumur_Return_Guard::card_save_started( $order );
+
+			if ( self::customer_has_later_card( $customer_id, $card_started ) ) {
+				$card_held_back = true;
+				self::log_message(
+					sprintf( 'Order %d: the customer has saved a card from a later session - keeping that card', $order->get_id() )
+				);
+			} else {
+				$token_result = self::save_token_data( $order, $data );
+				if ( is_wp_error( $token_result ) ) {
+					return $token_result;
+				}
+
+				self::remember_customer_card( $customer_id, $card_started );
 			}
 		}
 
@@ -664,7 +680,7 @@ class WC_Straumur_Webhook_Handler {
 				return self::handle_capture_event( $order, $display_amount, $payfac_reference );
 
 			case self::EVENT_TOKENIZATION:
-				return self::handle_tokenization_event( $order, $data );
+				return self::handle_tokenization_event( $order, $data, $card_held_back );
 
 			default:
 				$order->add_order_note(
@@ -1212,17 +1228,34 @@ class WC_Straumur_Webhook_Handler {
 	 * Handle a tokenization event from Straumur.
 	 *
 	 * @since 1.0.0
+	 * @since 2.3.0 Takes $card_held_back.
 	 *
-	 * @param \WC_Order $order The order object.
-	 * @param array     $data  Webhook data.
+	 * @param \WC_Order $order          The order object.
+	 * @param array     $data           Webhook data.
+	 * @param bool      $card_held_back Optional. Whether the card was left unsaved because the
+	 *                                  customer has saved a card from a later session. Default false.
 	 * @return true True on success.
 	 */
-	private static function handle_tokenization_event( $order, array $data ): bool {
+	private static function handle_tokenization_event( $order, array $data, bool $card_held_back = false ): bool {
 		$additional_data = isset( $data['additionalData'] ) && is_array( $data['additionalData'] )
 			? $data['additionalData'] : array();
 
 		$card_summary = isset( $additional_data['cardSummary'] )
 			? sanitize_text_field( $additional_data['cardSummary'] ) : '';
+
+		if ( $card_held_back ) {
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: last four digits of the card paid with, 2: last four digits of the card in use */
+					esc_html__( 'Card ending in %1$s was not saved for automatic subscription payments: the customer has saved another card since starting this payment. The card ending in %2$s is the one in use.', 'straumur-payments-for-woocommerce' ),
+					esc_html( $card_summary ),
+					esc_html( self::card_in_use_summary( (int) $order->get_user_id() ) )
+				)
+			);
+			$order->save();
+
+			return true;
+		}
 
 		$auth_code = isset( $additional_data['authCode'] )
 			? sanitize_text_field( $additional_data['authCode'] ) : '';
@@ -1403,6 +1436,80 @@ class WC_Straumur_Webhook_Handler {
 				array( 'status' => 500 )
 			);
 		}
+	}
+
+	/**
+	 * When the session whose card the customer uses now was started.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $customer_id The customer.
+	 * @return int Unix time, or 0 when it is not known.
+	 */
+	private static function customer_card_started( int $customer_id ): int {
+		if ( $customer_id <= 0 ) {
+			return 0;
+		}
+
+		$started = get_user_meta( $customer_id, WC_Straumur_Return_Guard::CUSTOMER_CARD_CHANGE_META, true );
+
+		return is_numeric( $started ) ? max( 0, (int) $started ) : 0;
+	}
+
+	/**
+	 * Whether the customer already uses a card from a session started after this one.
+	 *
+	 * The saved card belongs to the customer, so every session that saves a card is put in
+	 * the order the customer started them: card changes on any subscription, and orders whose
+	 * payment page saves the card. Webhooks can arrive late or be retried, and the card of an
+	 * earlier session must not replace the card of a later one. A session without a known
+	 * start time (created by an earlier version) is never held back.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $customer_id The customer.
+	 * @param int $started     When the session of the event was started (Unix time), 0 when not known.
+	 * @return bool
+	 */
+	private static function customer_has_later_card( int $customer_id, int $started ): bool {
+		return $started > 0 && self::customer_card_started( $customer_id ) > $started;
+	}
+
+	/**
+	 * Record that the customer now uses the card of a session started at the given time.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $customer_id The customer.
+	 * @param int $started     When the session was started (Unix time), 0 when not known.
+	 * @return void
+	 */
+	private static function remember_customer_card( int $customer_id, int $started ): void {
+		if ( $customer_id > 0 && $started > self::customer_card_started( $customer_id ) ) {
+			update_user_meta( $customer_id, WC_Straumur_Return_Guard::CUSTOMER_CARD_CHANGE_META, $started );
+		}
+	}
+
+	/**
+	 * The last four digits of the card the customer uses for automatic payments.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $customer_id The customer.
+	 * @return string The digits, or an empty string when they are not known.
+	 */
+	private static function card_in_use_summary( int $customer_id ): string {
+		if ( $customer_id <= 0 ) {
+			return '';
+		}
+
+		foreach ( \WC_Payment_Tokens::get_customer_tokens( $customer_id, 'straumur' ) as $saved_token ) {
+			if ( $saved_token instanceof \WC_Payment_Token_CC && $saved_token->is_default() ) {
+				return (string) $saved_token->get_last4();
+			}
+		}
+
+		return '';
 	}
 
 	/**

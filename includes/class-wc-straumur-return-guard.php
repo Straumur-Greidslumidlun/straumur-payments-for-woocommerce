@@ -57,10 +57,20 @@ class WC_Straumur_Return_Guard {
 	const CARD_CHANGE_STARTED_META = '_straumur_card_change_started';
 
 	/**
-	 * User meta holding when the card change whose card the customer uses now was started (Unix time).
+	 * Order meta holding when the payment session that saves the order's card was started (Unix time).
 	 *
-	 * The saved card belongs to the customer, not to one subscription, so the order of card
-	 * changes has to be known across all of the customer's subscriptions.
+	 * Set for the first order of a subscription and for a renewal the customer pays by hand.
+	 *
+	 * @since 2.3.0
+	 */
+	const CARD_SAVE_STARTED_META = '_straumur_card_save_started';
+
+	/**
+	 * User meta holding when the session whose card the customer uses now was started (Unix time).
+	 *
+	 * The saved card belongs to the customer, not to one subscription or order, so the order
+	 * of the sessions that save a card has to be known across all of them: card changes on
+	 * any of the customer's subscriptions, and orders whose payment page saves the card.
 	 *
 	 * @since 2.3.0
 	 */
@@ -118,6 +128,20 @@ class WC_Straumur_Return_Guard {
 		}
 
 		return max( 0, (int) $times[ $reference ] );
+	}
+
+	/**
+	 * When the payment session that saves an order's card was started.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order The order.
+	 * @return int Unix time, or 0 when it is not known.
+	 */
+	public static function card_save_started( $order ): int {
+		$started = $order->get_meta( self::CARD_SAVE_STARTED_META );
+
+		return is_numeric( $started ) ? max( 0, (int) $started ) : 0;
 	}
 
 	/**

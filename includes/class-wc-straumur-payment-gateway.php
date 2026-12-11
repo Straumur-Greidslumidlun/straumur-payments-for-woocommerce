@@ -477,6 +477,9 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 		if ( $is_card_change ) {
 			// The webhook accepts the last few card change sessions, not only this one.
 			WC_Straumur_Return_Guard::remember_card_change( $order, $checkout_reference );
+		} elseif ( $is_subscription ) {
+			// The card this payment page saves takes its place among the customer's card changes.
+			$order->update_meta_data( WC_Straumur_Return_Guard::CARD_SAVE_STARTED_META, time() );
 		}
 		$order->save();
 

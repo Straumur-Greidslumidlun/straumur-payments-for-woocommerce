@@ -162,7 +162,8 @@ function straumur_exclude_session_from_subscription_copies( $data ) {
 			$data[ WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ],
 			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_REFERENCES_META ],
 			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_STARTED_META ],
-			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META ]
+			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META ],
+			$data[ WC_Straumur_Return_Guard::CARD_SAVE_STARTED_META ]
 		);
 	}
 

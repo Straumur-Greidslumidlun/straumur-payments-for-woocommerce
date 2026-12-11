@@ -67,6 +67,17 @@ final class ReturnGuardTest extends TestCase {
 		$this->assertSame( -1, WC_Straumur_Return_Guard::card_change_position( $subscription, self::OTHER_SESSION ) );
 	}
 
+	public function test_start_time_of_the_session_that_saves_an_orders_card(): void {
+		$order = new WC_Order( 34 );
+		$this->assertSame( 0, WC_Straumur_Return_Guard::card_save_started( $order ), 'not known' );
+
+		$order->update_meta_data( WC_Straumur_Return_Guard::CARD_SAVE_STARTED_META, '1765400000' );
+		$this->assertSame( 1765400000, WC_Straumur_Return_Guard::card_save_started( $order ), 'as the database returns it' );
+
+		$order->update_meta_data( WC_Straumur_Return_Guard::CARD_SAVE_STARTED_META, 'yesterday' );
+		$this->assertSame( 0, WC_Straumur_Return_Guard::card_save_started( $order ) );
+	}
+
 	public function test_only_the_last_card_change_sessions_are_remembered(): void {
 		$subscription = new WC_Order( 33 );
 		for ( $i = 1; $i <= 7; $i++ ) {
