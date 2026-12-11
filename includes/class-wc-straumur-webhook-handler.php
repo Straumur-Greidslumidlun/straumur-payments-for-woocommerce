@@ -196,6 +196,35 @@ class WC_Straumur_Webhook_Handler {
 				$transaction_started = true;
 			}
 
+			// A subscription, not an order: the customer changed the card on it. Nothing was paid,
+			// so none of the payment handling below may run.
+			if ( self::is_subscription( $order ) ) {
+				if ( ! self::is_card_change_session( $order, $data ) ) {
+					if ( $transaction_started ) {
+						wc_transaction_query( 'rollback' );
+					}
+					return self::ignore_event( $data, 'not_the_card_change_session' );
+				}
+
+				$result = self::handle_card_change_event( $order, $data );
+
+				if ( is_wp_error( $result ) ) {
+					if ( $transaction_started ) {
+						wc_transaction_query( 'rollback' );
+					}
+					return $result;
+				}
+
+				if ( $transaction_started ) {
+					wc_transaction_query( 'commit' );
+				}
+
+				return new WP_REST_Response(
+					array( 'message' => esc_html__( 'Webhook processed successfully.', 'straumur-payments-for-woocommerce' ) ),
+					200
+				);
+			}
+
 			// If success is explicitly false, treat it as a failed transaction
 			if ( isset( $data['success'] ) && ( 'false' === $data['success'] || false === $data['success'] ) ) {
 				$result = self::handle_failed_webhook( $order, $data );
@@ -286,10 +315,182 @@ class WC_Straumur_Webhook_Handler {
 		}
 
 		if ( 'straumur' !== $order->get_payment_method() ) {
+			// A subscription moves to Straumur only when the new card arrives, so the event of a
+			// card change this shop started is accepted while it is still on another method.
+			if ( self::is_subscription( $order ) && self::is_card_change_session( $order, $data ) ) {
+				return $order;
+			}
+
 			return 'other_payment_method';
 		}
 
 		return $order;
+	}
+
+	/**
+	 * Whether the order a webhook names is a WooCommerce Subscriptions subscription.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order The order found by find_shop_order().
+	 * @return bool
+	 */
+	private static function is_subscription( $order ): bool {
+		return function_exists( 'wcs_is_subscription' ) && wcs_is_subscription( $order );
+	}
+
+	/**
+	 * Whether an event belongs to a card change session this shop created for a subscription.
+	 *
+	 * The plugin only ever uses a subscription's ID as a payment reference for card change
+	 * sessions, so any other event carrying the same number is a payment from another channel.
+	 * The last few sessions are accepted: a customer can start a second card change before
+	 * the webhook of the first arrives.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $subscription The subscription.
+	 * @param array     $data         Decoded JSON payload.
+	 * @return bool
+	 */
+	private static function is_card_change_session( $subscription, array $data ): bool {
+		$event_reference = isset( $data['checkoutReference'] ) && is_string( $data['checkoutReference'] )
+			? $data['checkoutReference'] : '';
+
+		return WC_Straumur_Return_Guard::is_card_change_reference( $subscription, $event_reference );
+	}
+
+	/**
+	 * Handle an event from the session in which a customer changed the card on a subscription.
+	 *
+	 * Only the tokenization event matters: it carries the new card, which becomes the customer's
+	 * card for renewals. The zero amount authorization that comes with it is not a payment, and a
+	 * refused card leaves the old one in place. The subscription's status is never changed here.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $subscription The subscription.
+	 * @param array     $data         Decoded JSON payload.
+	 * @return true|WP_Error True on success, WP_Error on failure.
+	 */
+	private static function handle_card_change_event( $subscription, array $data ) {
+		$additional_data = isset( $data['additionalData'] ) && is_array( $data['additionalData'] ) ? $data['additionalData'] : array();
+		$event_type      = isset( $additional_data['eventType'] ) ? sanitize_text_field( strtolower( $additional_data['eventType'] ) ) : 'unknown';
+		$failed          = isset( $data['success'] ) && ( 'false' === $data['success'] || false === $data['success'] );
+
+		$event_key = hash(
+			'sha256',
+			wp_json_encode(
+				array(
+					'payfacReference' => isset( $data['payfacReference'] ) ? sanitize_text_field( $data['payfacReference'] ) : '',
+					'eventType'       => $event_type,
+					'success'         => $failed ? 'false' : 'true',
+				)
+			)
+		);
+
+		if ( self::is_already_processed( $subscription, $event_key ) ) {
+			self::log_message( sprintf( 'Duplicate card change event for subscription %d - skipping', $subscription->get_id() ) );
+			return true;
+		}
+
+		if ( $failed ) {
+			$reason = isset( $data['reason'] ) ? sanitize_text_field( $data['reason'] ) : '';
+
+			self::mark_as_processed( $subscription, $event_key );
+			$subscription->add_order_note(
+				sprintf(
+					/* translators: %s: reason the card was refused */
+					esc_html__( 'The customer tried to change the card for automatic payments, but it was refused: %s. The previous card is still in use.', 'straumur-payments-for-woocommerce' ),
+					esc_html( $reason )
+				)
+			);
+			$subscription->save();
+
+			return true;
+		}
+
+		if ( self::EVENT_TOKENIZATION !== $event_type || empty( $additional_data['token'] ) ) {
+			self::log_message(
+				sprintf( 'Card change for subscription %d: no action for event "%s"', $subscription->get_id(), $event_type )
+			);
+			return true;
+		}
+
+		// Webhooks can arrive late or be retried. The card of an earlier card change must not
+		// replace the card of a later one that has already been saved.
+		$event_reference   = isset( $data['checkoutReference'] ) && is_string( $data['checkoutReference'] ) ? $data['checkoutReference'] : '';
+		$applied_reference = (string) $subscription->get_meta( WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META );
+
+		if (
+			'' !== $applied_reference
+			&& WC_Straumur_Return_Guard::card_change_position( $subscription, $event_reference )
+				< WC_Straumur_Return_Guard::card_change_position( $subscription, $applied_reference )
+		) {
+			self::mark_as_processed( $subscription, $event_key );
+			$subscription->save();
+			self::log_message(
+				sprintf( 'Card change for subscription %d: a later card change is already saved - skipping', $subscription->get_id() )
+			);
+			return true;
+		}
+
+		// The saved card belongs to the customer, not to this subscription. A session the
+		// customer started later, on another subscription or for an order, may already have
+		// saved its card.
+		$customer_id   = (int) $subscription->get_user_id();
+		$event_started = WC_Straumur_Return_Guard::card_change_started( $subscription, $event_reference );
+
+		if ( self::customer_has_later_card( $customer_id, $event_started ) ) {
+			// The later card stays. The customer did complete this card change, though, so the
+			// subscription is finished below like any other: it is paid with the card in use.
+			self::log_message(
+				sprintf( 'Card change for subscription %d: the customer has saved a card from a later session - keeping that card', $subscription->get_id() )
+			);
+
+			$note = sprintf(
+				/* translators: %s: last four digits of the card in use */
+				esc_html__( 'The customer changed the card for automatic payments, but has saved another card since starting this change. The card ending in %s is the one in use.', 'straumur-payments-for-woocommerce' ),
+				esc_html( self::card_in_use_summary( $customer_id ) )
+			);
+		} else {
+			$token_result = self::save_token_data( $subscription, $data );
+			if ( is_wp_error( $token_result ) ) {
+				return $token_result;
+			}
+
+			self::remember_customer_card( $customer_id, $event_started );
+
+			$card_summary = isset( $additional_data['cardSummary'] ) ? sanitize_text_field( $additional_data['cardSummary'] ) : '';
+
+			$note = sprintf(
+				/* translators: %s: last four digits of the card */
+				esc_html__( 'The customer changed the card for automatic payments. The card ending in %s will be used from now on.', 'straumur-payments-for-woocommerce' ),
+				esc_html( $card_summary )
+			);
+		}
+
+		$subscription->update_meta_data( WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META, $event_reference );
+
+		// The customer's card is in place: only now does a subscription that was paid another way
+		// move to Straumur. WooCommerce Subscriptions also tells the previous payment method.
+		if (
+			'straumur' !== $subscription->get_payment_method()
+			&& is_callable( array( '\WC_Subscriptions_Change_Payment_Gateway', 'update_payment_method' ) )
+		) {
+			\WC_Subscriptions_Change_Payment_Gateway::update_payment_method( $subscription, 'straumur' );
+		}
+
+		// And only now does it renew automatically, if it was renewed by hand before.
+		if ( is_callable( array( $subscription, 'set_requires_manual_renewal' ) ) ) {
+			$subscription->set_requires_manual_renewal( false );
+		}
+
+		self::mark_as_processed( $subscription, $event_key );
+		$subscription->add_order_note( $note );
+		$subscription->save();
+
+		return true;
 	}
 
 	/**
@@ -434,10 +635,25 @@ class WC_Straumur_Webhook_Handler {
 		}
 
 		// If it's a tokenization event, handle the payment token save
+		$card_held_back = false;
 		if ( self::EVENT_TOKENIZATION === $event_type && ! empty( $additional_data['token'] ) ) {
-			$token_result = self::save_token_data( $order, $data );
-			if ( is_wp_error( $token_result ) ) {
-				return $token_result;
+			// The saved card belongs to the customer. A webhook that arrives late must not put the
+			// card of this order back in place of one the customer saved after starting to pay it.
+			$customer_id  = (int) $order->get_user_id();
+			$card_started = WC_Straumur_Return_Guard::card_save_started( $order );
+
+			if ( self::customer_has_later_card( $customer_id, $card_started ) ) {
+				$card_held_back = true;
+				self::log_message(
+					sprintf( 'Order %d: the customer has saved a card from a later session - keeping that card', $order->get_id() )
+				);
+			} else {
+				$token_result = self::save_token_data( $order, $data );
+				if ( is_wp_error( $token_result ) ) {
+					return $token_result;
+				}
+
+				self::remember_customer_card( $customer_id, $card_started );
 			}
 		}
 
@@ -464,7 +680,7 @@ class WC_Straumur_Webhook_Handler {
 				return self::handle_capture_event( $order, $display_amount, $payfac_reference );
 
 			case self::EVENT_TOKENIZATION:
-				return self::handle_tokenization_event( $order, $data );
+				return self::handle_tokenization_event( $order, $data, $card_held_back );
 
 			default:
 				$order->add_order_note(
@@ -1012,17 +1228,34 @@ class WC_Straumur_Webhook_Handler {
 	 * Handle a tokenization event from Straumur.
 	 *
 	 * @since 1.0.0
+	 * @since 2.3.0 Takes $card_held_back.
 	 *
-	 * @param \WC_Order $order The order object.
-	 * @param array     $data  Webhook data.
+	 * @param \WC_Order $order          The order object.
+	 * @param array     $data           Webhook data.
+	 * @param bool      $card_held_back Optional. Whether the card was left unsaved because the
+	 *                                  customer has saved a card from a later session. Default false.
 	 * @return true True on success.
 	 */
-	private static function handle_tokenization_event( $order, array $data ): bool {
+	private static function handle_tokenization_event( $order, array $data, bool $card_held_back = false ): bool {
 		$additional_data = isset( $data['additionalData'] ) && is_array( $data['additionalData'] )
 			? $data['additionalData'] : array();
 
 		$card_summary = isset( $additional_data['cardSummary'] )
 			? sanitize_text_field( $additional_data['cardSummary'] ) : '';
+
+		if ( $card_held_back ) {
+			$order->add_order_note(
+				sprintf(
+					/* translators: 1: last four digits of the card paid with, 2: last four digits of the card in use */
+					esc_html__( 'Card ending in %1$s was not saved for automatic subscription payments: the customer has saved another card since starting this payment. The card ending in %2$s is the one in use.', 'straumur-payments-for-woocommerce' ),
+					esc_html( $card_summary ),
+					esc_html( self::card_in_use_summary( (int) $order->get_user_id() ) )
+				)
+			);
+			$order->save();
+
+			return true;
+		}
 
 		$auth_code = isset( $additional_data['authCode'] )
 			? sanitize_text_field( $additional_data['authCode'] ) : '';
@@ -1049,11 +1282,74 @@ class WC_Straumur_Webhook_Handler {
 	}
 
 	/**
+	 * Set card type, last four digits and expiry on a saved card from a tokenization event.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Payment_Token_CC $token      The card to update. The caller saves.
+	 * @param array                $data       Decoded JSON payload.
+	 * @param bool                 $keep_known Only replace the details the event carries.
+	 * @return void
+	 */
+	private static function set_card_details( $token, array $data, bool $keep_known = false ): void {
+		$additional_data = isset( $data['additionalData'] ) && is_array( $data['additionalData'] )
+			? $data['additionalData'] : array();
+
+		$card_type = isset( $additional_data['paymentMethod'] )
+			? sanitize_text_field( $additional_data['paymentMethod'] ) : '';
+		$last4     = isset( $additional_data['cardSummary'] )
+			? sanitize_text_field( $additional_data['cardSummary'] ) : '';
+
+		// The card's own expiry is "cardExpiryDate" (MM/YYYY). The "reason" field also ends in an
+		// expiry ("x:y:MM/YYYY"), but for a card with a network token that is the token's expiry,
+		// not the one printed on the card, so it is only used when the event has nothing better.
+		$expiry_month = '';
+		$expiry_year  = '';
+		$expiry       = '';
+
+		if ( ! empty( $additional_data['cardExpiryDate'] ) && is_string( $additional_data['cardExpiryDate'] ) ) {
+			$expiry = $additional_data['cardExpiryDate'];
+		} elseif ( ! empty( $data['reason'] ) && is_string( $data['reason'] ) ) {
+			$parts = explode( ':', $data['reason'] );
+			if ( count( $parts ) >= 3 ) {
+				$expiry = $parts[2];
+			}
+		}
+
+		$expiry_parts = explode( '/', $expiry );
+		if ( 2 === count( $expiry_parts ) && ctype_digit( trim( $expiry_parts[0] ) ) && ctype_digit( trim( $expiry_parts[1] ) ) ) {
+			$expiry_month = trim( $expiry_parts[0] );
+			$expiry_year  = trim( $expiry_parts[1] );
+		}
+
+		if ( $keep_known ) {
+			// A card that is already saved keeps what the event does not carry.
+			if ( '' !== $card_type ) {
+				$token->set_card_type( $card_type );
+			}
+			if ( '' !== $last4 ) {
+				$token->set_last4( $last4 );
+			}
+			if ( '' !== $expiry_month && '' !== $expiry_year ) {
+				$token->set_expiry_month( $expiry_month );
+				$token->set_expiry_year( $expiry_year );
+			}
+
+			return;
+		}
+
+		$token->set_card_type( $card_type );
+		$token->set_last4( $last4 );
+		$token->set_expiry_month( '' !== $expiry_month ? $expiry_month : '00' );
+		$token->set_expiry_year( '' !== $expiry_year ? $expiry_year : '00' );
+	}
+
+	/**
 	 * Save the token data from a tokenization event.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param \WC_Order $order The completed order object.
+	 * @param \WC_Order $order The order or subscription the card was saved with.
 	 * @param array     $data  Decoded JSON payload.
 	 * @return true|WP_Error True on success, WP_Error on failure.
 	 */
@@ -1083,34 +1379,28 @@ class WC_Straumur_Webhook_Handler {
 		}
 
 		try {
+			// Straumur returns the same token when a card it already knows is saved again (a
+			// customer who re-enters the same card). Use the saved card instead of adding a copy.
+			foreach ( \WC_Payment_Tokens::get_customer_tokens( $user_id, 'straumur' ) as $saved_token ) {
+				if ( hash_equals( (string) $saved_token->get_token(), $token_value ) ) {
+					// A reissued card keeps its token but gets a new expiry date.
+					if ( $saved_token instanceof \WC_Payment_Token_CC ) {
+						self::set_card_details( $saved_token, $data, true );
+						$saved_token->save();
+					}
+
+					\WC_Payment_Tokens::set_users_default( $user_id, $saved_token->get_id() );
+					update_user_meta( $user_id, '_straumur_payment_token', $saved_token->get_id() );
+
+					self::log_message( sprintf( 'Card already saved for user %d: made it the default', $user_id ) );
+
+					return true;
+				}
+			}
+
 			if ( class_exists( '\WC_Payment_Token_CC' ) ) {
 				$token = new \WC_Payment_Token_CC();
-
-				$card_type = isset( $additional_data['paymentMethod'] )
-					? sanitize_text_field( $additional_data['paymentMethod'] ) : '';
-				$token->set_card_type( $card_type );
-
-				$last4 = isset( $additional_data['cardSummary'] )
-					? sanitize_text_field( $additional_data['cardSummary'] ) : '';
-				$token->set_last4( $last4 );
-
-				// Attempt to parse the card expiry from the "reason" field if present
-				$expiry_month = '00';
-				$expiry_year  = '00';
-
-				if ( ! empty( $data['reason'] ) ) {
-					$parts = explode( ':', $data['reason'] );
-					if ( count( $parts ) >= 3 ) {
-						$expiry_parts = explode( '/', $parts[2] );
-						if ( 2 === count( $expiry_parts ) ) {
-							$expiry_month = sanitize_text_field( trim( $expiry_parts[0] ) );
-							$expiry_year  = sanitize_text_field( trim( $expiry_parts[1] ) );
-						}
-					}
-				}
-
-				$token->set_expiry_month( $expiry_month );
-				$token->set_expiry_year( $expiry_year );
+				self::set_card_details( $token, $data );
 			} else {
 				// Fallback if \WC_Payment_Token_CC is not available
 				$token = new \WC_Payment_Token();
@@ -1125,16 +1415,9 @@ class WC_Straumur_Webhook_Handler {
 
 			update_user_meta( $user_id, '_straumur_payment_token', $token->get_id() );
 
-			// Log with partial token for security
-			$masked_token = substr( $token_value, 0, 4 ) . '...' . substr( $token_value, -4 );
+			// No part of the token or the card goes to the log: IDs only.
 			self::log_message(
-				sprintf(
-					'Saved token for user %d: %s (Exp: %s/%s)',
-					$user_id,
-					$masked_token,
-					$token->get_expiry_month(),
-					$token->get_expiry_year()
-				)
+				sprintf( 'Saved card %d for user %d', $token->get_id(), $user_id )
 			);
 
 			return true;
@@ -1153,6 +1436,80 @@ class WC_Straumur_Webhook_Handler {
 				array( 'status' => 500 )
 			);
 		}
+	}
+
+	/**
+	 * When the session whose card the customer uses now was started.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $customer_id The customer.
+	 * @return int Unix time, or 0 when it is not known.
+	 */
+	private static function customer_card_started( int $customer_id ): int {
+		if ( $customer_id <= 0 ) {
+			return 0;
+		}
+
+		$started = get_user_meta( $customer_id, WC_Straumur_Return_Guard::CUSTOMER_CARD_CHANGE_META, true );
+
+		return is_numeric( $started ) ? max( 0, (int) $started ) : 0;
+	}
+
+	/**
+	 * Whether the customer already uses a card from a session started after this one.
+	 *
+	 * The saved card belongs to the customer, so every session that saves a card is put in
+	 * the order the customer started them: card changes on any subscription, and orders whose
+	 * payment page saves the card. Webhooks can arrive late or be retried, and the card of an
+	 * earlier session must not replace the card of a later one. A session without a known
+	 * start time (created by an earlier version) is never held back.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $customer_id The customer.
+	 * @param int $started     When the session of the event was started (Unix time), 0 when not known.
+	 * @return bool
+	 */
+	private static function customer_has_later_card( int $customer_id, int $started ): bool {
+		return $started > 0 && self::customer_card_started( $customer_id ) > $started;
+	}
+
+	/**
+	 * Record that the customer now uses the card of a session started at the given time.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $customer_id The customer.
+	 * @param int $started     When the session was started (Unix time), 0 when not known.
+	 * @return void
+	 */
+	private static function remember_customer_card( int $customer_id, int $started ): void {
+		if ( $customer_id > 0 && $started > self::customer_card_started( $customer_id ) ) {
+			update_user_meta( $customer_id, WC_Straumur_Return_Guard::CUSTOMER_CARD_CHANGE_META, $started );
+		}
+	}
+
+	/**
+	 * The last four digits of the card the customer uses for automatic payments.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $customer_id The customer.
+	 * @return string The digits, or an empty string when they are not known.
+	 */
+	private static function card_in_use_summary( int $customer_id ): string {
+		if ( $customer_id <= 0 ) {
+			return '';
+		}
+
+		foreach ( \WC_Payment_Tokens::get_customer_tokens( $customer_id, 'straumur' ) as $saved_token ) {
+			if ( $saved_token instanceof \WC_Payment_Token_CC && $saved_token->is_default() ) {
+				return (string) $saved_token->get_last4();
+			}
+		}
+
+		return '';
 	}
 
 	/**

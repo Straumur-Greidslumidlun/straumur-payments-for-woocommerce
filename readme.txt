@@ -86,6 +86,16 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 
 
 == Changelog ==
+= 2.3.0 =
+* Added: Customers can change the card on a subscription. The "Change payment" button on the subscription in My account opens the Straumur payment page, where the new card is saved without a charge and used for future renewals. Requires WooCommerce Subscriptions
+* Fixed: When an automatic renewal fails and the customer pays it with another card, that card is now saved and used for the following renewals. The next renewal used to charge the old card again
+* Fixed: A failed renewal can be paid with Straumur from the checkout. WooCommerce Subscriptions only offers payment methods there that support changing the card
+* Fixed: Saving a card the customer already has no longer adds a second copy of it
+* Fixed: A renewal for a customer who has no saved card is marked failed, so the customer is asked to pay it. It used to stay pending
+* Fixed: A saved card shows the expiry date printed on the card. For some cards another date was shown under Payment methods
+* The card is saved per customer: a new card is used for all of the customer's Straumur subscriptions
+* Tested with WordPress 7.2
+
 = 2.2.4 =
 * Security: The page a shopper returns to after paying now accepts only the payment session the shop created for that order, and only together with the order's key. A return that does not match is refused and leaves the order unchanged
 * An order whose payment page was opened before the update is still completed by the webhook, but the shopper is sent to the cart instead of the order confirmation page
