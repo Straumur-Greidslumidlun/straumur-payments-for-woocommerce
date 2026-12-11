@@ -65,6 +65,31 @@ final class WC_Straumur_Kortalan {
 	const ERROR_REJECTED             = '2043'; // Kortalán rejected the payment when it was started.
 
 	/**
+	 * Straumur error codes a refused refund request can carry.
+	 *
+	 * @since 2.3.0
+	 */
+	const ERROR_ALREADY_REFUNDED = '2018'; // The payment is refunded, or its refund is waiting for Kortalán.
+	const ERROR_NOT_REFUNDABLE   = '2020'; // Kortalán has not yet posted the payment's transaction.
+	const ERROR_FULL_REFUND_ONLY = '2049'; // The amount is not the whole payment.
+
+	/**
+	 * Order meta listing the refund requests Straumur accepted and has not yet confirmed.
+	 * The webhook handler reads the same meta for both gateways.
+	 */
+	const PENDING_REFUNDS_META = '_straumur_pending_refunds';
+
+	/**
+	 * Order meta set once a refund request was accepted by Straumur.
+	 */
+	const REFUND_REQUESTED_META = '_straumur_refund_requested';
+
+	/**
+	 * Hours after which an unconfirmed refund request no longer blocks a new one.
+	 */
+	const PENDING_REFUND_HOURS = 24;
+
+	/**
 	 * Field of the hosted checkout request that sends the shopper straight to one payment method
 	 * (SD-4075). Its value for Kortalán is WC_Straumur_Webhook_Handler::PAYMENT_METHOD_KORTALAN,
 	 * the code the webhook carries.
@@ -85,6 +110,11 @@ final class WC_Straumur_Kortalan {
 	 * Seconds after which a lock left behind by a request that died is ignored.
 	 */
 	const FINALIZE_LOCK_SECONDS = 30;
+
+	/**
+	 * Seconds a refund lock lasts when the request that took it dies. Longer than the wait for Straumur's answer.
+	 */
+	const REFUND_LOCK_SECONDS = 90;
 
 	/**
 	 * Order statuses in which an order can still be marked paid.
@@ -305,6 +335,191 @@ final class WC_Straumur_Kortalan {
 		}
 
 		return esc_html__( 'Unable to start the Straumur Kortalán payment. Please try again or choose another payment method.', 'straumur-payments-for-woocommerce' );
+	}
+
+	/**
+	 * What to tell the merchant when a Kortalán refund cannot be made.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param string $error_code Straumur error code, '' when Straumur did not answer.
+	 * @return string
+	 */
+	public static function refund_error_message( string $error_code ): string {
+		if ( self::ERROR_FULL_REFUND_ONLY === $error_code ) {
+			return __( 'A Straumur Kortalán payment can only be refunded in full. Refund the whole order amount.', 'straumur-payments-for-woocommerce' );
+		}
+
+		if ( self::ERROR_ALREADY_REFUNDED === $error_code ) {
+			return __( 'This Straumur Kortalán payment has already been refunded, or its refund is awaiting confirmation.', 'straumur-payments-for-woocommerce' );
+		}
+
+		if ( self::ERROR_NOT_REFUNDABLE === $error_code ) {
+			return __( 'This Straumur Kortalán payment cannot be refunded yet. Please try again later, or contact Straumur if this continues.', 'straumur-payments-for-woocommerce' );
+		}
+
+		return __( 'Failed to send refund request to Straumur. Please try again.', 'straumur-payments-for-woocommerce' );
+	}
+
+	/**
+	 * Ask Straumur to refund a Straumur Kortalán payment.
+	 *
+	 * Kortalán refunds a payment once and in full. Straumur answers at once whether the request
+	 * was accepted, and confirms the refund later with a Refund webhook, which the webhook
+	 * handler matches to the request recorded here.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order            $order  The order.
+	 * @param float|null           $amount Amount to refund in the order's currency, null for the whole order.
+	 * @param string               $reason The merchant's reason, for the order note.
+	 * @param WC_Straumur_API|null $api    API client, created when not given.
+	 * @return true|\WP_Error True when Straumur accepted the request.
+	 */
+	public static function refund( $order, $amount = null, string $reason = '', $api = null ) {
+		$order_id = (int) $order->get_id();
+
+		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID !== $order->get_payment_method() ) {
+			return new \WP_Error( 'invalid_payment_method', __( 'This order was not paid with Straumur Kortalán.', 'straumur-payments-for-woocommerce' ) );
+		}
+
+		$payfac_reference = (string) $order->get_meta( '_straumur_payfac_reference' );
+		if ( '' === $payfac_reference ) {
+			return new \WP_Error( 'missing_reference', __( 'Cannot refund: the Straumur reference of this Straumur Kortalán payment is missing.', 'straumur-payments-for-woocommerce' ) );
+		}
+
+		$total         = (float) $order->get_total();
+		$refund_amount = null === $amount ? $total : (float) $amount;
+
+		// Refused here, so nothing is sent for an amount Straumur would refuse anyway.
+		if ( $total <= 0 || abs( $refund_amount - $total ) >= 0.005 ) {
+			return new \WP_Error( 'full_refund_only', self::refund_error_message( self::ERROR_FULL_REFUND_ONLY ) );
+		}
+
+		// One request at a time, from the refund button or from the order being set to Refunded.
+		// The lock is a transient, so two requests in the same instant can both get it; Straumur
+		// refunds a Kortalán payment only once and refuses the second request (2018).
+		$lock_key = '_straumur_refund_lock_' . $order_id;
+		if ( get_transient( $lock_key ) ) {
+			return new \WP_Error( 'refund_in_progress', __( 'A refund request is already being processed for this order. Please wait a moment and try again.', 'straumur-payments-for-woocommerce' ) );
+		}
+		set_transient( $lock_key, true, self::REFUND_LOCK_SECONDS );
+
+		try {
+			return self::send_refund( $order, $payfac_reference, $refund_amount, $reason, $api );
+		} finally {
+			delete_transient( $lock_key );
+		}
+	}
+
+	/**
+	 * Send a refund request and record the answer. The caller holds the order's refund lock.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order            $order            The order.
+	 * @param string               $payfac_reference Straumur reference of the payment.
+	 * @param float                $refund_amount    The whole order amount.
+	 * @param string               $reason           The merchant's reason, for the order note.
+	 * @param WC_Straumur_API|null $api              API client, created when not given.
+	 * @return true|\WP_Error True when Straumur accepted the request.
+	 */
+	private static function send_refund( $order, string $payfac_reference, float $refund_amount, string $reason, $api ) {
+		$order_id = (int) $order->get_id();
+
+		// Read as stored now: another request may have recorded a refund since this one loaded the order.
+		$stored = self::fresh_order( $order_id );
+		if ( array() !== self::pending_refunds( $stored ? $stored : $order ) ) {
+			return new \WP_Error( 'duplicate_refund', __( 'A refund of this order is already awaiting confirmation from Straumur. Please wait for it to be processed.', 'straumur-payments-for-woocommerce' ) );
+		}
+
+		// Straumur takes every currency with two decimals.
+		$amount_minor = (int) round( $refund_amount * 100 );
+		$api          = null === $api ? new WC_Straumur_API() : $api;
+		$response     = $api->refund( (string) $order_id, $payfac_reference, $amount_minor, (string) $order->get_currency() );
+
+		if ( ! is_array( $response ) || ! isset( $response['responseIdentifier'] ) || ! is_scalar( $response['responseIdentifier'] ) ) {
+			$error_code = (string) $api->get_last_error_code();
+			wc_get_logger()->error(
+				sprintf( 'Straumur Kortalán refund request refused for order %d. Error code: %s', $order_id, '' === $error_code ? 'none' : $error_code ),
+				array( 'source' => 'straumur' )
+			);
+
+			return new \WP_Error( 'api_error', self::refund_error_message( $error_code ) );
+		}
+
+		$response_identifier = sanitize_text_field( (string) $response['responseIdentifier'] );
+
+		$order->update_meta_data(
+			self::PENDING_REFUNDS_META,
+			array(
+				array(
+					'response_identifier' => $response_identifier,
+					'amount'              => $amount_minor,
+					'requested_at'        => current_time( 'mysql' ),
+				),
+			)
+		);
+		$order->update_meta_data( self::REFUND_REQUESTED_META, 'yes' );
+
+		$note = sprintf(
+			/* translators: 1: refund amount, 2: response identifier */
+			__( 'Refund request of %1$s sent to Straumur. Reference: %2$s. Awaiting confirmation.', 'straumur-payments-for-woocommerce' ),
+			wc_price( $refund_amount, array( 'currency' => $order->get_currency() ) ),
+			esc_html( $response_identifier )
+		);
+		if ( '' !== $reason ) {
+			$note .= ' ' . sprintf(
+				/* translators: %s: refund reason */
+				__( 'Reason: %s', 'straumur-payments-for-woocommerce' ),
+				esc_html( $reason )
+			);
+		}
+		$order->add_order_note( $note );
+		$order->save();
+
+		wc_get_logger()->info(
+			sprintf( 'Straumur Kortalán refund request sent for order %d: amount=%d, responseIdentifier=%s', $order_id, $amount_minor, $response_identifier ),
+			array( 'source' => 'straumur' )
+		);
+
+		return true;
+	}
+
+	/**
+	 * The refund requests of an order that Straumur accepted and has not yet confirmed.
+	 *
+	 * A request older than a day no longer counts: Straumur is asked again and answers whether
+	 * the payment is refunded.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order The order.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function pending_refunds( $order ): array {
+		$pending = $order->get_meta( self::PENDING_REFUNDS_META );
+
+		if ( ! is_array( $pending ) ) {
+			return array();
+		}
+
+		return array_values(
+			array_filter(
+				$pending,
+				static function ( $request ) {
+					if ( ! is_array( $request ) ) {
+						return false;
+					}
+					if ( ! isset( $request['requested_at'] ) || ! is_string( $request['requested_at'] ) ) {
+						return true;
+					}
+					$age = time() - (int) get_gmt_from_date( $request['requested_at'], 'U' );
+
+					return $age < self::PENDING_REFUND_HOURS * HOUR_IN_SECONDS;
+				}
+			)
+		);
 	}
 
 	/**

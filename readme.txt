@@ -88,7 +88,7 @@ These details are available from the Straumur merchant dashboard at [https://thj
 - **Title** *(Optional)*: Display name shown at checkout. Defaults to Straumur Kortalán.
 - **Description** *(Optional)*: Short description shown to customers.
 
-Subscriptions cannot be paid with Straumur Kortalán, and Straumur Kortalán orders cannot be refunded from WooCommerce.
+Subscriptions cannot be paid with Straumur Kortalán. A Straumur Kortalán order can be refunded from the WooCommerce order screen, but only in full: Kortalán does not support partial refunds.
 
 All credentials available at [https://thjonustuvefur.straumur.is/](https://thjonustuvefur.straumur.is/) upon registration.
 
@@ -102,6 +102,7 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * The Straumur Kortalán option is only shown when Straumur has Kortalán enabled for the terminal and Kortalán will finance the order amount. Kortalán orders are always captured, whatever the capture setting says
 * A Straumur Kortalán order is marked paid when the shopper returns from an approved application, without waiting for the webhook
 * An order whose shopper never returns from the Kortalán application is checked with Straumur, first after 15 minutes and again after the payment session expires, and is marked paid or cancelled. An order WooCommerce had already cancelled as unpaid is marked paid if the loan turns out to be approved, with a note asking you to check stock
+* Added: A Straumur Kortalán order can be refunded in full from the WooCommerce order screen, with the refund button or by setting the order to Refunded. Partial refunds are refused with an explanation, because Kortalán refunds a payment once and in full. The refund is confirmed by webhook, as for card payments
 * Added: Customers can change the card on a subscription. The "Change payment" button on the subscription in My account opens the Straumur payment page, where the new card is saved without a charge and used for future renewals. Requires WooCommerce Subscriptions
 * Fixed: When an automatic renewal fails and the customer pays it with another card, that card is now saved and used for the following renewals. The next renewal used to charge the old card again
 * Fixed: A failed renewal can be paid with Straumur from the checkout. WooCommerce Subscriptions only offers payment methods there that support changing the card
@@ -185,7 +186,7 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 == Upgrade Notice ==
 
 = 2.3.0 =
-Adds Straumur Kortalán as its own payment option at checkout, off until you switch it on, and lets customers change the card on a subscription. Existing settings are unchanged.
+Adds Straumur Kortalán as its own payment option at checkout, off until you switch it on, with refunds from the order screen, and lets customers change the card on a subscription. Existing settings are unchanged.
 
 = 2.2.4 =
 Security release. The return from the payment page is now tied to the order and its own payment session. Update as soon as possible.

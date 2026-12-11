@@ -62,6 +62,17 @@ class WC_Order {
 		$this->payment_method_title = $title;
 	}
 
+	/** @var float */
+	public $total = 0.0;
+
+	public function get_total(): float {
+		return $this->total;
+	}
+
+	public function get_currency(): string {
+		return 'ISK';
+	}
+
 	/** @var bool A subscription the customer renews by hand. */
 	public $manual = false;
 

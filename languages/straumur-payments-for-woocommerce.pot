@@ -664,6 +664,35 @@ msgid "Shows Straumur Kortalán as its own payment option at checkout. Shoppers 
 msgstr ""
 
 #: includes/class-wc-straumur-kortalan.php
+msgid "A Straumur Kortalán payment can only be refunded in full. Refund the whole order amount."
+msgstr ""
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This Straumur Kortalán payment has already been refunded, or its refund is awaiting confirmation."
+msgstr ""
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This Straumur Kortalán payment cannot be refunded yet. Please try again later, or contact Straumur if this continues."
+msgstr ""
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This order was not paid with Straumur Kortalán."
+msgstr ""
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "Cannot refund: the Straumur reference of this Straumur Kortalán payment is missing."
+msgstr ""
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "A refund of this order is already awaiting confirmation from Straumur. Please wait for it to be processed."
+msgstr ""
+
+#. translators: %s: why the refund request was not sent
+#: includes/class-wc-straumur-order-handler.php
+msgid "The order was set to Refunded, but the Straumur Kortalán refund was not requested: %s"
+msgstr ""
+
+#: includes/class-wc-straumur-kortalan.php
 msgid "This order was cancelled as unpaid, and Straumur could not confirm whether its Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal."
 msgstr ""
 

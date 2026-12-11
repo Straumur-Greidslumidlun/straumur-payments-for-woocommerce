@@ -136,6 +136,10 @@ class WC_Straumur_Order_Handler {
 			return new WP_Error( 'no_order', __( 'Invalid order.', 'straumur-payments-for-woocommerce' ) );
 		}
 
+		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID === $order->get_payment_method() ) {
+			return $this->handle_kortalan_refund( $order );
+		}
+
 		// Ensure order was paid with Straumur
 		if ( $order->get_payment_method() !== 'straumur' ) {
 			return new WP_Error( 'not_straumur', __( 'Order not paid with Straumur.', 'straumur-payments-for-woocommerce' ) );
@@ -180,5 +184,36 @@ class WC_Straumur_Order_Handler {
 
 		$this->logger->error( "Refund request failed for order #{$order_id}", array( 'source' => 'straumur-payments' ) );
 		return new WP_Error( 'refund_failed', __( 'Failed to send refund request to Straumur.', 'straumur-payments-for-woocommerce' ) );
+	}
+
+	/**
+	 * Refund a Straumur Kortalán order that was set to Refunded on the order screen.
+	 *
+	 * A refund made with the refund button also sets a fully refunded order to Refunded; that
+	 * request has already been sent and is not sent again.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order The order.
+	 * @return bool|WP_Error True when the refund was requested, now or before.
+	 */
+	private function handle_kortalan_refund( $order ) {
+		if ( 'yes' === $order->get_meta( WC_Straumur_Kortalan::REFUND_REQUESTED_META ) ) {
+			return true;
+		}
+
+		$result = WC_Straumur_Kortalan::refund( $order );
+
+		if ( is_wp_error( $result ) ) {
+			$order->add_order_note(
+				sprintf(
+					/* translators: %s: why the refund request was not sent */
+					esc_html__( 'The order was set to Refunded, but the Straumur Kortalán refund was not requested: %s', 'straumur-payments-for-woocommerce' ),
+					esc_html( $result->get_error_message() )
+				)
+			);
+		}
+
+		return $result;
 	}
 }

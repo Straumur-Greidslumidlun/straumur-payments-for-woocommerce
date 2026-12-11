@@ -662,6 +662,35 @@ msgid "Shows Straumur Kortalán as its own payment option at checkout. Shoppers 
 msgstr "Sýnir Straumur Kortalán sem sérstakan greiðslumáta í greiðsluferlinu. Kaupendur sem velja hann fara beint í umsókn um Kortalán. Straumur þarf að hafa virkjað Kortalán á útstöðinni. Hann er aðeins í boði fyrir pöntunarupphæðir sem Kortalán fjármagnar. Hægt er að nota hann með eða án greiðslumátans Straumur Payments."
 
 #: includes/class-wc-straumur-kortalan.php
+msgid "A Straumur Kortalán payment can only be refunded in full. Refund the whole order amount."
+msgstr "Greiðslu með Straumur Kortalán er aðeins hægt að endurgreiða að fullu. Endurgreiddu alla upphæð pöntunarinnar."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This Straumur Kortalán payment has already been refunded, or its refund is awaiting confirmation."
+msgstr "Þessi greiðsla með Straumur Kortalán hefur þegar verið endurgreidd, eða endurgreiðsla hennar bíður staðfestingar."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This Straumur Kortalán payment cannot be refunded yet. Please try again later, or contact Straumur if this continues."
+msgstr "Ekki er hægt að endurgreiða þessa greiðslu með Straumur Kortalán enn sem komið er. Vinsamlegast reynið aftur síðar, eða hafið samband við Straum ef þetta heldur áfram."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This order was not paid with Straumur Kortalán."
+msgstr "Þessi pöntun var ekki greidd með Straumur Kortalán."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "Cannot refund: the Straumur reference of this Straumur Kortalán payment is missing."
+msgstr "Ekki hægt að endurgreiða: tilvísun Straums fyrir þessa greiðslu með Straumur Kortalán vantar."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "A refund of this order is already awaiting confirmation from Straumur. Please wait for it to be processed."
+msgstr "Endurgreiðsla þessarar pöntunar bíður nú þegar staðfestingar frá Straumi. Vinsamlegast bíðið þar til hún hefur verið afgreidd."
+
+#. translators: %s: why the refund request was not sent
+#: includes/class-wc-straumur-order-handler.php
+msgid "The order was set to Refunded, but the Straumur Kortalán refund was not requested: %s"
+msgstr "Pöntunin var merkt endurgreidd, en ekki var beðið um endurgreiðslu á Straumur Kortalán: %s"
+
+#: includes/class-wc-straumur-kortalan.php
 msgid "This order was cancelled as unpaid, and Straumur could not confirm whether its Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal."
 msgstr "Þessi pöntun var felld niður sem ógreidd og Straumur gat ekki staðfest hvort greiðsla hennar með Straumur Kortalán gekk í gegn. Flettu greiðslunni upp á þjónustuvef Straums."
 
