@@ -102,6 +102,16 @@ final class WC_Straumur_Kortalan {
 	const MAX_CHECKS = 5;
 
 	/**
+	 * Transient that marks an order whose Kortalán payment is being finished, followed by the order ID.
+	 */
+	const FINALIZE_LOCK_PREFIX = '_straumur_kortalan_lock_';
+
+	/**
+	 * Seconds after which a lock left behind by a request that died is ignored.
+	 */
+	const FINALIZE_LOCK_SECONDS = 30;
+
+	/**
 	 * Seconds between two checks of the same order.
 	 */
 	const RECHECK_DELAY = 900;
@@ -490,9 +500,37 @@ final class WC_Straumur_Kortalan {
 	 *
 	 * @param \WC_Order $order            The order.
 	 * @param string    $payfac_reference Straumur reference of the payment, '' when not given.
+	 * The caller asked Straumur for the status before calling this, and the webhook may have paid
+	 * the order in the meantime. So the order is read again, and only one request at a time gets
+	 * to mark it paid: the one that does not get the lock leaves the order to the one that has it.
+	 *
 	 * @return bool True when this call marked the order paid.
 	 */
 	public static function record_paid( $order, string $payfac_reference ): bool {
+		$order_id = (int) $order->get_id();
+
+		if ( ! self::lock( $order_id ) ) {
+			return false;
+		}
+
+		try {
+			$fresh = self::fresh_order( $order_id );
+			return self::mark_paid( $fresh ? $fresh : $order, $payfac_reference );
+		} finally {
+			self::unlock( $order_id );
+		}
+	}
+
+	/**
+	 * Mark an order paid. The caller holds the order's lock and has read the order afresh.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order            The order.
+	 * @param string    $payfac_reference Straumur reference of the payment, '' when not given.
+	 * @return bool True when this call marked the order paid.
+	 */
+	private static function mark_paid( $order, string $payfac_reference ): bool {
 		if ( '' !== $payfac_reference ) {
 			$order->update_meta_data( '_straumur_payfac_reference', $payfac_reference );
 		}
@@ -519,6 +557,104 @@ final class WC_Straumur_Kortalan {
 		$order->save();
 
 		return true;
+	}
+
+	/**
+	 * Take the lock that lets one request at a time finish an order's Kortalán payment.
+	 *
+	 * A transient is not an atomic lock: two requests that ask within the same instant can both
+	 * get it. It closes the window of seconds in which the follow-up check and the shopper's
+	 * return each wait for Straumur's answer about the same order.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $order_id The order.
+	 * @return bool False when another request holds it.
+	 */
+	private static function lock( int $order_id ): bool {
+		$key = self::FINALIZE_LOCK_PREFIX . $order_id;
+
+		if ( get_transient( $key ) ) {
+			return false;
+		}
+
+		set_transient( $key, 1, self::FINALIZE_LOCK_SECONDS );
+
+		return true;
+	}
+
+	/**
+	 * Release the lock taken with lock().
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $order_id The order.
+	 * @return void
+	 */
+	private static function unlock( int $order_id ): void {
+		delete_transient( self::FINALIZE_LOCK_PREFIX . $order_id );
+	}
+
+	/**
+	 * The order as it is stored now, not as this request first read it.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $order_id The order.
+	 * @return \WC_Order|null
+	 */
+	private static function fresh_order( int $order_id ) {
+		// Orders stored as posts are cached per request.
+		if ( function_exists( 'clean_post_cache' ) ) {
+			clean_post_cache( $order_id );
+		}
+
+		// So are order objects, in shops that use the order tables.
+		if ( function_exists( 'wc_get_container' ) && class_exists( '\Automattic\WooCommerce\Caches\OrderCache' ) ) {
+			try {
+				wc_get_container()->get( '\Automattic\WooCommerce\Caches\OrderCache' )->remove( $order_id );
+			} catch ( \Throwable $e ) {
+				unset( $e );
+			}
+		}
+
+		$order = wc_get_order( $order_id );
+
+		return $order instanceof \WC_Order ? $order : null;
+	}
+
+	/**
+	 * The order a follow-up check may still act on, or null when the order has moved on.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order|null $order              The order.
+	 * @param string         $checkout_reference The payment the check was scheduled for.
+	 * @return \WC_Order|null
+	 */
+	private static function open_for_check( $order, string $checkout_reference ) {
+		if ( ! $order instanceof \WC_Order ) {
+			return null;
+		}
+
+		// The session checked is what makes this a Kortalán payment. The order's payment method
+		// may no longer say so: WooCommerce changes it when the shopper opens the pay page.
+		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID !== WC_Straumur_Return_Guard::session_gateway( $order )
+			|| ! WC_Straumur_Settings::is_straumur_gateway( (string) $order->get_payment_method() )
+		) {
+			return null;
+		}
+
+		// A new attempt has its own reference and its own checks.
+		if ( '' === $checkout_reference || (string) $order->get_meta( WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ) !== $checkout_reference ) {
+			return null;
+		}
+
+		if ( $order->is_paid() || ! $order->has_status( array( 'pending', 'failed', 'cancelled' ) ) ) {
+			return null;
+		}
+
+		return $order;
 	}
 
 	/**
@@ -595,41 +731,61 @@ final class WC_Straumur_Kortalan {
 	 * @param int    $order_id           The order.
 	 * @param string $checkout_reference The payment the check was scheduled for.
 	 * @param int    $attempt            Which check this is: EARLY_CHECK, or 1 and up after expiry.
+	 * @param object $api                Optional. The API client to use; tests pass their own.
 	 * @return void
 	 */
-	public static function check_order( $order_id, $checkout_reference, $attempt = 1 ): void {
-		$order = wc_get_order( absint( $order_id ) );
-		if ( ! $order instanceof \WC_Order ) {
-			return;
-		}
-
+	public static function check_order( $order_id, $checkout_reference, $attempt = 1, $api = null ): void {
+		$order_id           = absint( $order_id );
 		$checkout_reference = (string) $checkout_reference;
 		$attempt            = max( self::EARLY_CHECK, (int) $attempt );
 
-		// The session checked below is what makes this a Kortalán payment. The order's payment
-		// method may no longer say so: WooCommerce changes it when the shopper opens the pay page.
-		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID !== WC_Straumur_Return_Guard::session_gateway( $order )
-			|| ! WC_Straumur_Settings::is_straumur_gateway( (string) $order->get_payment_method() )
-		) {
+		if ( null === self::open_for_check( wc_get_order( $order_id ), $checkout_reference ) ) {
 			return;
 		}
 
-		if ( '' === $checkout_reference || (string) $order->get_meta( WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ) !== $checkout_reference ) {
-			return;
+		if ( null === $api ) {
+			$api = new WC_Straumur_API();
 		}
 
-		if ( $order->is_paid() || ! $order->has_status( array( 'pending', 'failed', 'cancelled' ) ) ) {
-			return;
-		}
-
-		$was_cancelled = $order->has_status( 'cancelled' );
-
-		$api     = new WC_Straumur_API();
 		$status  = $api->get_kortalan_status( $checkout_reference );
 		$outcome = self::outcome( $status );
 
+		// Straumur took a moment to answer. The webhook or the shopper's return may have paid the
+		// order since, or the shopper may have started a new payment: read the order again, and
+		// let one request at a time act on it.
+		if ( ! self::lock( $order_id ) ) {
+			self::schedule_check( $order_id, $checkout_reference, self::RECHECK_DELAY, $attempt );
+			return;
+		}
+
+		try {
+			$order = self::open_for_check( self::fresh_order( $order_id ), $checkout_reference );
+
+			if ( null !== $order ) {
+				self::act_on_outcome( $order, $checkout_reference, $attempt, $outcome, self::payfac_reference( $status ) );
+			}
+		} finally {
+			self::unlock( $order_id );
+		}
+	}
+
+	/**
+	 * Do what a follow-up check found. The caller holds the order's lock and has read the order afresh.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order              The order, unpaid and still on this payment.
+	 * @param string    $checkout_reference The payment the check was scheduled for.
+	 * @param int       $attempt            Which check this is.
+	 * @param string    $outcome            One of the OUTCOME_ constants.
+	 * @param string    $payfac_reference   Straumur reference of the payment, '' when not given.
+	 * @return void
+	 */
+	private static function act_on_outcome( $order, string $checkout_reference, int $attempt, string $outcome, string $payfac_reference ): void {
+		$was_cancelled = $order->has_status( 'cancelled' );
+
 		if ( self::OUTCOME_PAID === $outcome ) {
-			if ( self::record_paid( $order, self::payfac_reference( $status ) ) && $was_cancelled ) {
+			if ( self::mark_paid( $order, $payfac_reference ) && $was_cancelled ) {
 				$order->add_order_note(
 					esc_html__( 'This order had been cancelled as unpaid, but the Straumur Kortalán payment went through, so it was marked paid. Check stock before fulfilling it.', 'straumur-payments-for-woocommerce' )
 				);
@@ -637,34 +793,32 @@ final class WC_Straumur_Kortalan {
 			return;
 		}
 
-		// The early check only looks for an approved loan. A cancelled order needs nothing more either.
+		// The early check only looks for an approved loan.
 		if ( self::EARLY_CHECK === $attempt ) {
 			return;
 		}
 
-		if ( $was_cancelled ) {
-			// The shopper may still be in the application: keep looking until the chain ends.
-			if ( self::OUTCOME_FAILED !== $outcome && $attempt < self::MAX_CHECKS ) {
-				self::schedule_check( $order->get_id(), $checkout_reference, self::RECHECK_DELAY, $attempt + 1 );
+		// An expired session of a cancelled order needs nothing more: it stays cancelled.
+		if ( self::OUTCOME_FAILED === $outcome ) {
+			if ( ! $was_cancelled ) {
+				$order->update_status(
+					'cancelled',
+					esc_html__( 'The Straumur Kortalán payment was not completed. Order cancelled.', 'straumur-payments-for-woocommerce' )
+				);
 			}
 			return;
 		}
 
-		if ( self::OUTCOME_FAILED === $outcome ) {
-			$order->update_status(
-				'cancelled',
-				esc_html__( 'The Straumur Kortalán payment was not completed. Order cancelled.', 'straumur-payments-for-woocommerce' )
-			);
-			return;
-		}
-
+		// No usable answer, or the shopper is still in the application: keep looking until the chain ends.
 		if ( $attempt < self::MAX_CHECKS ) {
 			self::schedule_check( $order->get_id(), $checkout_reference, self::RECHECK_DELAY, $attempt + 1 );
 			return;
 		}
 
 		$order->add_order_note(
-			esc_html__( 'Straumur could not confirm whether the Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal before fulfilling or cancelling this order.', 'straumur-payments-for-woocommerce' )
+			$was_cancelled
+				? esc_html__( 'This order was cancelled as unpaid, and Straumur could not confirm whether its Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal.', 'straumur-payments-for-woocommerce' )
+				: esc_html__( 'Straumur could not confirm whether the Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal before fulfilling or cancelling this order.', 'straumur-payments-for-woocommerce' )
 		);
 	}
 }

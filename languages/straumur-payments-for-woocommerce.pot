@@ -691,3 +691,7 @@ msgstr ""
 #: includes/class-wc-straumur-order-handler.php
 msgid "The order was set to Refunded, but the Straumur Kortalán refund was not requested: %s"
 msgstr ""
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This order was cancelled as unpaid, and Straumur could not confirm whether its Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal."
+msgstr ""

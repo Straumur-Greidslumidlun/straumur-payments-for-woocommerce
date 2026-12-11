@@ -689,3 +689,7 @@ msgstr "Endurgreiðsla þessarar pöntunar bíður nú þegar staðfestingar fr�
 #: includes/class-wc-straumur-order-handler.php
 msgid "The order was set to Refunded, but the Straumur Kortalán refund was not requested: %s"
 msgstr "Pöntunin var merkt endurgreidd, en ekki var beðið um endurgreiðslu á Straumur Kortalán: %s"
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This order was cancelled as unpaid, and Straumur could not confirm whether its Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal."
+msgstr "Þessi pöntun var felld niður sem ógreidd og Straumur gat ekki staðfest hvort greiðsla hennar með Straumur Kortalán gekk í gegn. Flettu greiðslunni upp á þjónustuvef Straums."
