@@ -539,3 +539,193 @@ msgstr "Endurgreiðsla mistókst hjá Straumi: %1$s. Tilvísun: %2$s. Endurgrei�
 
 msgid "A refund request is already being processed for this order. Please wait a moment and try again."
 msgstr "Endurgreiðslubeiðni er nú þegar í vinnslu fyrir þessa pöntun. Vinsamlegast bíðið augnablik og reynið aftur."
+
+#: includes/class-wc-straumur-settings.php
+msgid "Enable Straumur Kortalán"
+msgstr "Virkja Straumur Kortalán"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Spread the payment with Straumur Kortalán. You complete the application on the next page."
+msgstr "Dreifðu greiðslunni með Straumur Kortalán. Þú klárar umsóknina á næstu síðu."
+
+#: includes/class-wc-straumur-kortalan-gateway.php
+msgid "Offer Straumur Kortalán as its own payment option. Shoppers go straight to the Kortalán application."
+msgstr "Bjóddu Straumur Kortalán sem sérstakan greiðslumáta. Kaupendur fara beint í umsókn um Kortalán."
+
+#: includes/class-wc-straumur-kortalan-gateway.php
+msgid "We could not confirm your Straumur Kortalán payment yet. If you completed the application, please do not pay again: your order will be updated shortly."
+msgstr "Ekki tókst að staðfesta greiðslu með Straumur Kortalán að svo stöddu. Ef þú kláraðir umsóknina skaltu ekki greiða aftur: pöntunin verður uppfærð innan skamms."
+
+#: includes/class-wc-straumur-kortalan-gateway.php
+msgid "Your Straumur Kortalán payment was not completed. Please choose another payment method or try again."
+msgstr "Greiðslu með Straumur Kortalán var ekki lokið. Vinsamlegast veldu annan greiðslumáta eða reyndu aftur."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "Straumur Kortalán is not available for this order amount. Please choose another payment method."
+msgstr "Straumur Kortalán er ekki í boði fyrir þessa upphæð. Vinsamlegast veldu annan greiðslumáta."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "Straumur Kortalán is not available in this shop at the moment. Please choose another payment method."
+msgstr "Straumur Kortalán er ekki í boði í þessari verslun eins og er. Vinsamlegast veldu annan greiðslumáta."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "Unable to start the Straumur Kortalán payment. Please try again or choose another payment method."
+msgstr "Ekki tókst að hefja greiðslu með Straumur Kortalán. Vinsamlegast reyndu aftur eða veldu annan greiðslumáta."
+
+#. translators: %s: payment reference
+#: includes/class-wc-straumur-kortalan.php
+msgid "Straumur confirmed the Straumur Kortalán payment. Reference: %s."
+msgstr "Straumur staðfesti greiðslu með Straumur Kortalán. Tilvísun: %s."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "The Straumur Kortalán payment was not completed. Order cancelled."
+msgstr "Greiðslu með Straumur Kortalán var ekki lokið. Pöntun felld niður."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "Straumur could not confirm whether the Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal before fulfilling or cancelling this order."
+msgstr "Straumur gat ekki staðfest hvort greiðsla með Straumur Kortalán gekk í gegn. Flettu greiðslunni upp á þjónustuvef Straums áður en pöntunin er afgreidd eða felld niður."
+
+#: includes/class-wc-straumur-settings.php
+msgid "Kortalán Terminal Identifier"
+msgstr "Auðkenni útstöðvar fyrir Kortalán"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Connection to Straumur"
+msgstr "Tenging við Straum"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Straumur Kortalán uses the API key, HMAC key and test mode from the Straumur Payments settings. They apply here even when the Straumur Payments option itself is switched off."
+msgstr "Straumur Kortalán notar API lykil, HMAC lykil og prófunarham úr stillingum Straumur Payments. Þær stillingar gilda hér þó að slökkt sé á greiðslumátanum Straumur Payments."
+
+#: includes/class-wc-straumur-settings.php
+msgid "set"
+msgstr "skráð"
+
+#: includes/class-wc-straumur-settings.php
+msgid "missing"
+msgstr "vantar"
+
+#: includes/class-wc-straumur-settings.php
+msgid "the Payment Page Terminal Identifier from Straumur Payments"
+msgstr "auðkenni útstöðvar fyrir greiðslusíðu úr Straumur Payments"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Terminal"
+msgstr "Útstöð"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Mode"
+msgstr "Hamur"
+
+#: includes/class-wc-straumur-settings.php
+msgid "test"
+msgstr "prófun"
+
+#: includes/class-wc-straumur-settings.php
+msgid "live"
+msgstr "raun"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Open the Straumur Payments settings"
+msgstr "Opna stillingar Straumur Payments"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Use the Payment Page Terminal Identifier from the Straumur Payments settings"
+msgstr "Nota auðkenni útstöðvar fyrir greiðslusíðu úr stillingum Straumur Payments"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Uncheck only when Straumur Kortalán is on a different terminal than your card payments, then enter that terminal below."
+msgstr "Taktu hakið aðeins af ef Straumur Kortalán er á annarri útstöð en kortagreiðslur og sláðu þá inn auðkenni þeirrar útstöðvar hér að neðan."
+
+#: includes/class-wc-straumur-settings.php
+msgid "the Kortalán Terminal Identifier below"
+msgstr "auðkenni útstöðvar fyrir Kortalán hér að neðan"
+
+#: includes/class-wc-straumur-kortalan-gateway.php
+msgid "Enter the Kortalán Terminal Identifier, or keep using the terminal from the Straumur Payments settings."
+msgstr "Sláðu inn auðkenni útstöðvar fyrir Kortalán eða notaðu áfram útstöðina úr stillingum Straumur Payments."
+
+#: includes/class-wc-straumur-settings.php
+msgid "The terminal Straumur Kortalán uses. While the box above is ticked, this shows the terminal from the Straumur Payments settings and cannot be changed here."
+msgstr "Útstöðin sem Straumur Kortalán notar. Á meðan hakað er í reitinn hér að ofan sést útstöðin úr stillingum Straumur Payments og henni er ekki hægt að breyta hér."
+
+#: includes/class-wc-straumur-kortalan-gateway.php
+msgid "The Kortalán Terminal Identifier cannot contain spaces. Copy it again from the Straumur merchant portal."
+msgstr "Auðkenni útstöðvar fyrir Kortalán má ekki innihalda bil. Afritaðu það aftur af þjónustuvef Straums."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This order had been cancelled as unpaid, but the Straumur Kortalán payment went through, so it was marked paid. Check stock before fulfilling it."
+msgstr "Þessi pöntun hafði verið felld niður sem ógreidd, en greiðsla með Straumur Kortalán gekk í gegn og því var hún merkt greidd. Athugaðu lagerstöðu áður en pöntunin er afgreidd."
+
+#: includes/class-wc-straumur-settings.php
+msgid "Shows Straumur Kortalán as its own payment option at checkout. Shoppers who pick it go straight to the Kortalán application. Kortalán must be enabled on the terminal by Straumur. It is offered only for order amounts Kortalán will finance. It can be used with or without the Straumur Payments option."
+msgstr "Sýnir Straumur Kortalán sem sérstakan greiðslumáta í greiðsluferlinu. Kaupendur sem velja hann fara beint í umsókn um Kortalán. Straumur þarf að hafa virkjað Kortalán á útstöðinni. Hann er aðeins í boði fyrir pöntunarupphæðir sem Kortalán fjármagnar. Hægt er að nota hann með eða án greiðslumátans Straumur Payments."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "A Straumur Kortalán payment can only be refunded in full. Refund the whole order amount."
+msgstr "Greiðslu með Straumur Kortalán er aðeins hægt að endurgreiða að fullu. Endurgreiddu alla upphæð pöntunarinnar."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This Straumur Kortalán payment has already been refunded, or its refund is awaiting confirmation."
+msgstr "Þessi greiðsla með Straumur Kortalán hefur þegar verið endurgreidd, eða endurgreiðsla hennar bíður staðfestingar."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This Straumur Kortalán payment cannot be refunded yet. Please try again later, or contact Straumur if this continues."
+msgstr "Ekki er hægt að endurgreiða þessa greiðslu með Straumur Kortalán enn sem komið er. Vinsamlegast reynið aftur síðar, eða hafið samband við Straum ef þetta heldur áfram."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This order was not paid with Straumur Kortalán."
+msgstr "Þessi pöntun var ekki greidd með Straumur Kortalán."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "Cannot refund: the Straumur reference of this Straumur Kortalán payment is missing."
+msgstr "Ekki hægt að endurgreiða: tilvísun Straums fyrir þessa greiðslu með Straumur Kortalán vantar."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "A refund of this order is already awaiting confirmation from Straumur. Please wait for it to be processed."
+msgstr "Endurgreiðsla þessarar pöntunar bíður nú þegar staðfestingar frá Straumi. Vinsamlegast bíðið þar til hún hefur verið afgreidd."
+
+#. translators: %s: why the refund request was not sent
+#: includes/class-wc-straumur-order-handler.php
+msgid "The order was set to Refunded, but the Straumur Kortalán refund was not requested: %s"
+msgstr "Pöntunin var merkt endurgreidd, en ekki var beðið um endurgreiðslu á Straumur Kortalán: %s"
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This order was cancelled as unpaid, and Straumur could not confirm whether its Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal."
+msgstr "Þessi pöntun var felld niður sem ógreidd og Straumur gat ekki staðfest hvort greiðsla hennar með Straumur Kortalán gekk í gegn. Flettu greiðslunni upp á þjónustuvef Straums."
+
+#: includes/class-wc-straumur-payment-gateway.php:480
+msgid "Subscription renewal failed: the customer has no saved card."
+msgstr "Endurnýjun áskriftar mistókst: viðskiptavinurinn er ekki með vistað kort."
+
+#: includes/class-wc-straumur-payment-gateway.php:674
+msgid "Your new card has been received and will be used for future payments of your subscription."
+msgstr "Nýja kortið þitt hefur verið móttekið og verður notað fyrir næstu greiðslur áskriftarinnar."
+
+#: includes/class-wc-straumur-payment-gateway.php:679
+msgid "Your card was not changed. Please try again."
+msgstr "Kortinu var ekki breytt. Vinsamlegast reyndu aftur."
+
+#: includes/class-wc-straumur-payment-gateway.php:231
+msgid "The new card will be used for all your subscriptions paid with Straumur."
+msgstr "Nýja kortið verður notað fyrir allar áskriftir þínar sem greiddar eru með Straumi."
+
+#. translators: %s: reason the card was refused
+#: includes/class-wc-straumur-webhook-handler.php:397
+msgid "The customer tried to change the card for automatic payments, but it was refused: %s. The previous card is still in use."
+msgstr "Viðskiptavinurinn reyndi að skipta um kort fyrir sjálfvirkar greiðslur en því var hafnað: %s. Fyrra kortið er enn í notkun."
+
+#. translators: %s: last four digits of the card
+#: includes/class-wc-straumur-webhook-handler.php:424
+msgid "The customer changed the card for automatic payments. The card ending in %s will be used from now on."
+msgstr "Viðskiptavinurinn skipti um kort fyrir sjálfvirkar greiðslur. Kort með endinguna %s verður notað héðan í frá."
+
+#. translators: %s: last four digits of the card in use
+#: includes/class-wc-straumur-webhook-handler.php:453
+msgid "The customer changed the card for automatic payments, but has saved another card since starting this change. The card ending in %s is the one in use."
+msgstr "Viðskiptavinurinn skipti um kort fyrir sjálfvirkar greiðslur, en hefur vistað annað kort síðan þessi breyting hófst. Kort með endinguna %s er það sem er í notkun."
+
+#. translators: 1: last four digits of the card paid with, 2: last four digits of the card in use
+#: includes/class-wc-straumur-webhook-handler.php:1250
+msgid "Card ending in %1$s was not saved for automatic subscription payments: the customer has saved another card since starting this payment. The card ending in %2$s is the one in use."
+msgstr "Kort með endinguna %1$s var ekki vistað fyrir áskriftargreiðslur: viðskiptavinurinn hefur vistað annað kort síðan þessi greiðsla hófst. Kort með endinguna %2$s er það sem er í notkun."
