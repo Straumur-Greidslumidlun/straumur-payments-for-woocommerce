@@ -435,12 +435,33 @@ class WC_Straumur_Webhook_Handler {
 			return true;
 		}
 
+		// The saved card belongs to the customer, not to this subscription. A card change the
+		// customer started later on another subscription may already have been saved.
+		$customer_id     = (int) $subscription->get_user_id();
+		$event_started   = WC_Straumur_Return_Guard::card_change_started( $subscription, $event_reference );
+		$applied_started = $customer_id > 0
+			? (int) get_user_meta( $customer_id, WC_Straumur_Return_Guard::CUSTOMER_CARD_CHANGE_META, true )
+			: 0;
+
+		if ( $event_started > 0 && $applied_started > $event_started ) {
+			self::mark_as_processed( $subscription, $event_key );
+			$subscription->save();
+			self::log_message(
+				sprintf( 'Card change for subscription %d: the customer has saved a card from a later card change - skipping', $subscription->get_id() )
+			);
+			return true;
+		}
+
 		$token_result = self::save_token_data( $subscription, $data );
 		if ( is_wp_error( $token_result ) ) {
 			return $token_result;
 		}
 
 		$subscription->update_meta_data( WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META, $event_reference );
+
+		if ( $customer_id > 0 && $event_started > $applied_started ) {
+			update_user_meta( $customer_id, WC_Straumur_Return_Guard::CUSTOMER_CARD_CHANGE_META, $event_started );
+		}
 
 		// The card is saved: only now does a subscription that was paid another way move to
 		// Straumur. WooCommerce Subscriptions also tells the previous payment method.

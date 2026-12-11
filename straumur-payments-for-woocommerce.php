@@ -161,6 +161,7 @@ function straumur_exclude_session_from_subscription_copies( $data ) {
 		unset(
 			$data[ WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ],
 			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_REFERENCES_META ],
+			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_STARTED_META ],
 			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META ]
 		);
 	}
@@ -234,6 +235,14 @@ function init(): void {
 
 	// A payment session is never copied between an order and a subscription, in either direction.
 	add_filter( 'wc_subscriptions_object_data', __NAMESPACE__ . '\\straumur_exclude_session_from_subscription_copies' );
+
+	// A subscription that moves to another payment method drops its pending Straumur card changes.
+	add_action(
+		'woocommerce_subscription_payment_method_updated',
+		array( WC_Straumur_Return_Guard::class, 'forget_card_changes_on_other_method' ),
+		10,
+		2
+	);
 
 	// Declare compatibility for WooCommerce Blocks (Cart and Checkout).
 	add_action(
