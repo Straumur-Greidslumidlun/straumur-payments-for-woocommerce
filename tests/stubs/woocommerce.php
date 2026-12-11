@@ -62,6 +62,13 @@ class WC_Order {
 		$this->payment_method_title = $title;
 	}
 
+	/** @var bool A subscription the customer renews by hand. */
+	public $manual = false;
+
+	public function set_requires_manual_renewal( bool $manual ): void {
+		$this->manual = $manual;
+	}
+
 	public function get_order_key(): string {
 		return 'wc_order_key' . $this->id;
 	}
@@ -70,8 +77,11 @@ class WC_Order {
 		return $this->status;
 	}
 
+	/** @var int The customer the order belongs to, 0 for a guest. */
+	public $user_id = 0;
+
 	public function get_user_id(): int {
-		return 0;
+		return $this->user_id;
 	}
 
 	public function get_meta( string $key, bool $single = true ) {
@@ -137,6 +147,163 @@ class WC_Order {
 	 */
 	public function is_untouched(): bool {
 		return 'pending' === $this->status && array() === $this->notes && array() === $this->meta && 0 === $this->saves && ! $this->paid;
+	}
+}
+
+/**
+ * A saved card. save() stores it in WC_Payment_Tokens and, as WooCommerce's data store does,
+ * makes it the customer's only default when it is saved as the default.
+ */
+class WC_Payment_Token_CC {
+
+	/** @var int */
+	private $id = 0;
+
+	/** @var array<string, mixed> */
+	private $data = array(
+		'gateway_id'   => '',
+		'token'        => '',
+		'user_id'      => 0,
+		'is_default'   => false,
+		'card_type'    => '',
+		'last4'        => '',
+		'expiry_month' => '',
+		'expiry_year'  => '',
+	);
+
+	/** @var array<string, mixed> */
+	private $meta = array();
+
+	public function get_id(): int {
+		return $this->id;
+	}
+
+	public function set_gateway_id( string $value ): void {
+		$this->data['gateway_id'] = $value;
+	}
+
+	public function get_gateway_id(): string {
+		return $this->data['gateway_id'];
+	}
+
+	public function set_token( string $value ): void {
+		$this->data['token'] = $value;
+	}
+
+	public function get_token(): string {
+		return $this->data['token'];
+	}
+
+	public function set_user_id( int $value ): void {
+		$this->data['user_id'] = $value;
+	}
+
+	public function get_user_id(): int {
+		return $this->data['user_id'];
+	}
+
+	public function set_default( bool $value ): void {
+		$this->data['is_default'] = $value;
+	}
+
+	public function is_default(): bool {
+		return $this->data['is_default'];
+	}
+
+	public function set_card_type( string $value ): void {
+		$this->data['card_type'] = $value;
+	}
+
+	public function set_last4( string $value ): void {
+		$this->data['last4'] = $value;
+	}
+
+	public function get_last4(): string {
+		return $this->data['last4'];
+	}
+
+	public function set_expiry_month( string $value ): void {
+		$this->data['expiry_month'] = $value;
+	}
+
+	public function get_expiry_month(): string {
+		return $this->data['expiry_month'];
+	}
+
+	public function set_expiry_year( string $value ): void {
+		$this->data['expiry_year'] = $value;
+	}
+
+	public function get_expiry_year(): string {
+		return $this->data['expiry_year'];
+	}
+
+	public function update_meta_data( string $key, $value ): void {
+		$this->meta[ $key ] = $value;
+	}
+
+	public function save(): int {
+		if ( 0 === $this->id ) {
+			$this->id = WC_Payment_Tokens::add( $this );
+		}
+		if ( $this->is_default() ) {
+			WC_Payment_Tokens::set_users_default( $this->get_user_id(), $this->id );
+		}
+		return $this->id;
+	}
+}
+
+/**
+ * The saved cards of all customers, in memory.
+ */
+class WC_Payment_Tokens {
+
+	/** @var array<int, WC_Payment_Token_CC> */
+	private static $tokens = array();
+
+	public static function reset(): void {
+		self::$tokens = array();
+	}
+
+	public static function add( WC_Payment_Token_CC $token ): int {
+		$id                  = count( self::$tokens ) + 1;
+		self::$tokens[ $id ] = $token;
+		return $id;
+	}
+
+	/**
+	 * @return array<int, WC_Payment_Token_CC>
+	 */
+	public static function get_customer_tokens( int $customer_id, string $gateway_id = '' ): array {
+		$found = array();
+		foreach ( self::$tokens as $id => $token ) {
+			if ( $token->get_user_id() === $customer_id && ( '' === $gateway_id || $token->get_gateway_id() === $gateway_id ) ) {
+				$found[ $id ] = $token;
+			}
+		}
+		return $found;
+	}
+
+	public static function set_users_default( int $user_id, int $token_id ): void {
+		foreach ( self::$tokens as $id => $token ) {
+			if ( $token->get_user_id() === $user_id ) {
+				$token->set_default( $id === $token_id );
+			}
+		}
+	}
+}
+
+/**
+ * The part of WooCommerce Subscriptions that moves a subscription to another payment method.
+ */
+class WC_Subscriptions_Change_Payment_Gateway {
+
+	/** @var array<int, string> New payment method per subscription ID, in call order. */
+	public static $updates = array();
+
+	public static function update_payment_method( WC_Order $subscription, string $new_payment_method ): void {
+		self::$updates[ $subscription->get_id() ] = $new_payment_method;
+		$subscription->set_payment_method( $new_payment_method );
 	}
 }
 
