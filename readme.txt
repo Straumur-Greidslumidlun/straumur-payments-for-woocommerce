@@ -4,7 +4,7 @@ Tags: woocommerce, payments, straumur, subscriptions
 Requires at least: 5.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.2.4
+Stable tag: 2.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -103,6 +103,14 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * A Straumur Kortalán order is marked paid when the shopper returns from an approved application, without waiting for the webhook
 * An order whose shopper never returns from the Kortalán application is checked with Straumur, first after 15 minutes and again after the payment session expires, and is marked paid or cancelled. An order WooCommerce had already cancelled as unpaid is marked paid if the loan turns out to be approved, with a note asking you to check stock
 * Added: A Straumur Kortalán order can be refunded in full from the WooCommerce order screen, with the refund button or by setting the order to Refunded. Partial refunds are refused with an explanation, because Kortalán refunds a payment once and in full. The refund is confirmed by webhook, as for card payments
+* Added: Customers can change the card on a subscription. The "Change payment" button on the subscription in My account opens the Straumur payment page, where the new card is saved without a charge and used for future renewals. Requires WooCommerce Subscriptions
+* Fixed: When an automatic renewal fails and the customer pays it with another card, that card is now saved and used for the following renewals. The next renewal used to charge the old card again
+* Fixed: A failed renewal can be paid with Straumur from the checkout. WooCommerce Subscriptions only offers payment methods there that support changing the card
+* Fixed: Saving a card the customer already has no longer adds a second copy of it
+* Fixed: A renewal for a customer who has no saved card is marked failed, so the customer is asked to pay it. It used to stay pending
+* Fixed: A saved card shows the expiry date printed on the card. For some cards another date was shown under Payment methods
+* The card is saved per customer: a new card is used for all of the customer's Straumur subscriptions
+* Tested with WordPress 7.2
 
 = 2.2.4 =
 * Security: The page a shopper returns to after paying now accepts only the payment session the shop created for that order, and only together with the order's key. A return that does not match is refused and leaves the order unchanged
@@ -176,6 +184,9 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * Partial refunds meta storage
 
 == Upgrade Notice ==
+
+= 2.3.0 =
+Adds Straumur Kortalán as its own payment option at checkout, off until you switch it on, with refunds from the order screen, and lets customers change the card on a subscription. Existing settings are unchanged.
 
 = 2.2.4 =
 Security release. The return from the payment page is now tied to the order and its own payment session. Update as soon as possible.

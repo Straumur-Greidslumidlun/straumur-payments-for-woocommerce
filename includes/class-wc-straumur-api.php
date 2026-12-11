@@ -207,8 +207,8 @@ class WC_Straumur_API {
 			'culture'            => $this->checkout_language,
 		);
 
-		// Include line items if requested.
-		if ( $this->send_items ) {
+		// Include line items if requested. A session that only saves a card has none.
+		if ( $this->send_items && ! empty( $items ) ) {
 			$body['items'] = $items;
 		}
 
@@ -217,8 +217,8 @@ class WC_Straumur_API {
 			$body['themeKey'] = $this->theme_key;
 		}
 
-		// If manual capture is requested.
-		if ( $this->authorize_only ) {
+		// If manual capture is requested. A zero amount only saves the card: nothing to capture.
+		if ( $this->authorize_only && $amount > 0 ) {
 			$body['isManualCapture'] = true;
 		}
 

@@ -693,3 +693,39 @@ msgstr "Pöntunin var merkt endurgreidd, en ekki var beðið um endurgreiðslu �
 #: includes/class-wc-straumur-kortalan.php
 msgid "This order was cancelled as unpaid, and Straumur could not confirm whether its Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal."
 msgstr "Þessi pöntun var felld niður sem ógreidd og Straumur gat ekki staðfest hvort greiðsla hennar með Straumur Kortalán gekk í gegn. Flettu greiðslunni upp á þjónustuvef Straums."
+
+#: includes/class-wc-straumur-payment-gateway.php:480
+msgid "Subscription renewal failed: the customer has no saved card."
+msgstr "Endurnýjun áskriftar mistókst: viðskiptavinurinn er ekki með vistað kort."
+
+#: includes/class-wc-straumur-payment-gateway.php:674
+msgid "Your new card has been received and will be used for future payments of your subscription."
+msgstr "Nýja kortið þitt hefur verið móttekið og verður notað fyrir næstu greiðslur áskriftarinnar."
+
+#: includes/class-wc-straumur-payment-gateway.php:679
+msgid "Your card was not changed. Please try again."
+msgstr "Kortinu var ekki breytt. Vinsamlegast reyndu aftur."
+
+#: includes/class-wc-straumur-payment-gateway.php:231
+msgid "The new card will be used for all your subscriptions paid with Straumur."
+msgstr "Nýja kortið verður notað fyrir allar áskriftir þínar sem greiddar eru með Straumi."
+
+#. translators: %s: reason the card was refused
+#: includes/class-wc-straumur-webhook-handler.php:397
+msgid "The customer tried to change the card for automatic payments, but it was refused: %s. The previous card is still in use."
+msgstr "Viðskiptavinurinn reyndi að skipta um kort fyrir sjálfvirkar greiðslur en því var hafnað: %s. Fyrra kortið er enn í notkun."
+
+#. translators: %s: last four digits of the card
+#: includes/class-wc-straumur-webhook-handler.php:424
+msgid "The customer changed the card for automatic payments. The card ending in %s will be used from now on."
+msgstr "Viðskiptavinurinn skipti um kort fyrir sjálfvirkar greiðslur. Kort með endinguna %s verður notað héðan í frá."
+
+#. translators: %s: last four digits of the card in use
+#: includes/class-wc-straumur-webhook-handler.php:453
+msgid "The customer changed the card for automatic payments, but has saved another card since starting this change. The card ending in %s is the one in use."
+msgstr "Viðskiptavinurinn skipti um kort fyrir sjálfvirkar greiðslur, en hefur vistað annað kort síðan þessi breyting hófst. Kort með endinguna %s er það sem er í notkun."
+
+#. translators: 1: last four digits of the card paid with, 2: last four digits of the card in use
+#: includes/class-wc-straumur-webhook-handler.php:1250
+msgid "Card ending in %1$s was not saved for automatic subscription payments: the customer has saved another card since starting this payment. The card ending in %2$s is the one in use."
+msgstr "Kort með endinguna %1$s var ekki vistað fyrir áskriftargreiðslur: viðskiptavinurinn hefur vistað annað kort síðan þessi greiðsla hófst. Kort með endinguna %2$s er það sem er í notkun."

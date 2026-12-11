@@ -8,7 +8,7 @@
  * Author URI:      https://straumur.is
  * Text Domain:     straumur-payments-for-woocommerce
  * Domain Path:     /languages
- * Version:         2.2.4
+ * Version:         2.3.0
  * Requires Plugins: woocommerce
  * WC requires at least: 8.1
  * WC tested up to: 11.1.2
@@ -36,7 +36,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Define plugin constants.
  * Previous version: 2.0.4
  */
-define( 'STRAUMUR_PAYMENTS_VERSION', '2.2.4' );
+define( 'STRAUMUR_PAYMENTS_VERSION', '2.3.0' );
 define( 'STRAUMUR_PAYMENTS_MAIN_FILE', __FILE__ );
 define( 'STRAUMUR_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STRAUMUR_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -145,6 +145,32 @@ function straumur_filter_customer_payment_tokens( $tokens, $customer_id ) {
 }
 
 /**
+ * Keep a payment session out of the orders and subscriptions copied from another.
+ *
+ * WooCommerce Subscriptions copies meta from the first order to its subscription, and from
+ * the subscription to every renewal order. A payment session belongs to the one order or
+ * card change it was created for and must not become the session of another: a return or
+ * a card change webhook is only accepted for the session an order was given.
+ *
+ * @since 2.3.0
+ * @param mixed $data Meta to copy, keyed by meta key.
+ * @return mixed The meta without the payment session.
+ */
+function straumur_exclude_session_from_subscription_copies( $data ) {
+	if ( is_array( $data ) ) {
+		unset(
+			$data[ WC_Straumur_Return_Guard::CHECKOUT_REFERENCE_META ],
+			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_REFERENCES_META ],
+			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_STARTED_META ],
+			$data[ WC_Straumur_Return_Guard::CARD_CHANGE_APPLIED_META ],
+			$data[ WC_Straumur_Return_Guard::CARD_SAVE_STARTED_META ]
+		);
+	}
+
+	return $data;
+}
+
+/**
  * Initialize the Straumur Payments plugin.
  *
  * Checks if WooCommerce is active and loads the payment gateway and other classes.
@@ -196,6 +222,28 @@ function init(): void {
 	add_filter(
 		'woocommerce_get_customer_payment_tokens',
 		__NAMESPACE__ . '\\straumur_filter_customer_payment_tokens',
+		10,
+		2
+	);
+
+	// A subscription moves to Straumur when the new card arrives with the webhook, not when the
+	// customer leaves for the payment page: they may never finish there.
+	add_filter(
+		'woocommerce_subscriptions_update_payment_via_pay_shortcode',
+		static function ( $update, $new_payment_method = '' ) {
+			return 'straumur' === $new_payment_method ? false : $update;
+		},
+		10,
+		2
+	);
+
+	// A payment session is never copied between an order and a subscription, in either direction.
+	add_filter( 'wc_subscriptions_object_data', __NAMESPACE__ . '\\straumur_exclude_session_from_subscription_copies' );
+
+	// A subscription that moves to another payment method drops its pending Straumur card changes.
+	add_action(
+		'woocommerce_subscription_payment_method_updated',
+		array( WC_Straumur_Return_Guard::class, 'forget_card_changes_on_other_method' ),
 		10,
 		2
 	);
