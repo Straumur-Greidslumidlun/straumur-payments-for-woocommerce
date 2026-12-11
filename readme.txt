@@ -4,7 +4,7 @@ Tags: woocommerce, payments, straumur, subscriptions
 Requires at least: 5.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.2.4
+Stable tag: 2.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -175,6 +175,9 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * Partial refunds meta storage
 
 == Upgrade Notice ==
+
+= 2.3.0 =
+Adds Straumur Kortalán as its own payment option at checkout, off until you switch it on, and lets customers change the card on a subscription. Existing settings are unchanged.
 
 = 2.2.4 =
 Security release. The return from the payment page is now tied to the order and its own payment session. Update as soon as possible.
