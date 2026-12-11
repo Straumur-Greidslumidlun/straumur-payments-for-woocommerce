@@ -87,6 +87,11 @@ final class WC_Straumur_Kortalan {
 	const FINALIZE_LOCK_SECONDS = 30;
 
 	/**
+	 * Order statuses in which an order can still be marked paid.
+	 */
+	const PAYABLE_STATUSES = array( 'pending', 'failed', 'cancelled', 'on-hold' );
+
+	/**
 	 * Seconds between two checks of the same order.
 	 */
 	const RECHECK_DELAY = 900;
@@ -327,7 +332,9 @@ final class WC_Straumur_Kortalan {
 
 		try {
 			$fresh = self::fresh_order( $order_id );
-			return self::mark_paid( $fresh ? $fresh : $order, $payfac_reference );
+
+			// An order that can no longer be read is not written to from the copy read earlier.
+			return null !== $fresh && self::mark_paid( $fresh, $payfac_reference );
 		} finally {
 			self::unlock( $order_id );
 		}
@@ -336,6 +343,9 @@ final class WC_Straumur_Kortalan {
 	/**
 	 * Mark an order paid. The caller holds the order's lock and has read the order afresh.
 	 *
+	 * Straumur has confirmed the loan, so an unpaid order is marked paid even when the shopper has
+	 * started another payment since: leaving it unpaid would invite a second payment.
+	 *
 	 * @since 2.3.0
 	 *
 	 * @param \WC_Order $order            The order.
@@ -343,13 +353,24 @@ final class WC_Straumur_Kortalan {
 	 * @return bool True when this call marked the order paid.
 	 */
 	private static function mark_paid( $order, string $payfac_reference ): bool {
-		if ( '' !== $payfac_reference ) {
-			$order->update_meta_data( '_straumur_payfac_reference', $payfac_reference );
+		// Paid already, or no longer waiting for a payment: a refunded order is not "paid" to
+		// WooCommerce, and a shopper who opens the return address again must not complete it.
+		if ( $order->is_paid() || ! $order->has_status( self::PAYABLE_STATUSES ) ) {
+			// The webhook may have paid it without this reference. A reference already stored is
+			// kept: it can belong to a card payment made since, which refunds and captures use.
+			if ( '' !== $payfac_reference && '' === (string) $order->get_meta( '_straumur_payfac_reference' ) ) {
+				$order->update_meta_data( '_straumur_payfac_reference', $payfac_reference );
+				$order->save();
+			}
+
+			return false;
 		}
 
-		if ( $order->is_paid() ) {
-			$order->save();
-			return false;
+		// WooCommerce cancels unpaid orders after its hold-stock time and releases their stock.
+		$was_cancelled = $order->has_status( 'cancelled' );
+
+		if ( '' !== $payfac_reference ) {
+			$order->update_meta_data( '_straumur_payfac_reference', $payfac_reference );
 		}
 
 		self::set_as_payment_method( $order );
@@ -361,6 +382,12 @@ final class WC_Straumur_Kortalan {
 				esc_html( $payfac_reference )
 			)
 		);
+
+		if ( $was_cancelled ) {
+			$order->add_order_note(
+				esc_html__( 'This order had been cancelled as unpaid, but the Straumur Kortalán payment went through, so it was marked paid. Check stock before fulfilling it.', 'straumur-payments-for-woocommerce' )
+			);
+		}
 
 		if ( WC_Straumur_Settings::is_complete_order_on_payment() || ! $order->needs_processing() ) {
 			$order->update_status( 'completed' );
@@ -597,11 +624,7 @@ final class WC_Straumur_Kortalan {
 		$was_cancelled = $order->has_status( 'cancelled' );
 
 		if ( self::OUTCOME_PAID === $outcome ) {
-			if ( self::mark_paid( $order, $payfac_reference ) && $was_cancelled ) {
-				$order->add_order_note(
-					esc_html__( 'This order had been cancelled as unpaid, but the Straumur Kortalán payment went through, so it was marked paid. Check stock before fulfilling it.', 'straumur-payments-for-woocommerce' )
-				);
-			}
+			self::mark_paid( $order, $payfac_reference );
 			return;
 		}
 

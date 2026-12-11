@@ -292,10 +292,6 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 			return array( 'result' => 'failure' );
 		}
 
-		// A Kortalán loan cannot be authorised now and captured later, whatever the capture setting says.
-		$order->update_meta_data( '_straumur_is_manual_capture', 'no' );
-		$order->save();
-
 		$amount   = (int) round( (float) $order->get_total() * 100 );
 		$currency = (string) $order->get_currency();
 
@@ -345,6 +341,11 @@ class WC_Straumur_Kortalan_Gateway extends WC_Payment_Gateway {
 
 		// Remember which payment belongs to this order: process_return() accepts no other.
 		WC_Straumur_Return_Guard::remember_session( $order, $checkout_reference, $this->id );
+
+		// A Kortalán loan cannot be authorised now and captured later, whatever the capture setting
+		// says. Written only now that the payment has started: when the start is refused, an earlier
+		// card payment of this order may still come through and needs the capture mode it was started with.
+		$order->update_meta_data( '_straumur_is_manual_capture', 'no' );
 		$order->save();
 
 		// The shopper may close the browser in the Kortalán application. Look once early, for a loan
