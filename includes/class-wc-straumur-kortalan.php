@@ -423,6 +423,34 @@ final class WC_Straumur_Kortalan {
 	}
 
 	/**
+	 * Take the lock for the webhook, waiting a moment for a request that holds it.
+	 *
+	 * The return and the follow-up check hold the lock only while they write to the order. A
+	 * webhook cannot leave the order to them the way they leave it to each other: its event
+	 * would be lost. So it waits briefly, and goes on without the lock when it does not get it.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param int $order_id The order.
+	 * @param int $tries    How many times to ask for the lock.
+	 * @param int $pause_ms Milliseconds between two tries.
+	 * @return bool True when the lock was taken: the caller releases it with unlock().
+	 */
+	public static function lock_or_wait( int $order_id, int $tries = 10, int $pause_ms = 200 ): bool {
+		for ( $try = 1; $try <= $tries; $try++ ) {
+			if ( self::lock( $order_id ) ) {
+				return true;
+			}
+
+			if ( $try < $tries ) {
+				usleep( $pause_ms * 1000 );
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * Release the lock taken with lock().
 	 *
 	 * @since 2.3.0
@@ -430,7 +458,7 @@ final class WC_Straumur_Kortalan {
 	 * @param int $order_id The order.
 	 * @return void
 	 */
-	private static function unlock( int $order_id ): void {
+	public static function unlock( int $order_id ): void {
 		delete_transient( self::FINALIZE_LOCK_PREFIX . $order_id );
 	}
 
@@ -442,7 +470,7 @@ final class WC_Straumur_Kortalan {
 	 * @param int $order_id The order.
 	 * @return \WC_Order|null
 	 */
-	private static function fresh_order( int $order_id ) {
+	public static function fresh_order( int $order_id ) {
 		// Orders stored as posts are cached per request.
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $order_id );

@@ -634,14 +634,46 @@ class WC_Straumur_Webhook_Handler {
 			esc_html( $payfac_reference )
 		);
 
-		// An order started with the Straumur Kortalán option may have been moved to the card option
-		// while the shopper was in the application. An order started with the card option, where the
-		// shopper picked Kortalán on the payment page, stays a card option order.
-		if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID === WC_Straumur_Return_Guard::session_gateway( $order ) ) {
-			WC_Straumur_Kortalan::set_as_payment_method( $order );
+		// The shopper's return and the follow-up check mark the same order paid from Straumur's
+		// status answer, and the return usually arrives within a moment of this event. They work
+		// one at a time under a per-order lock; so does this.
+		$order_id = (int) $order->get_id();
+		$locked   = WC_Straumur_Kortalan::lock_or_wait( $order_id );
+
+		try {
+			// The order as it is stored now: one of them may have finished it since it was read.
+			$stored   = WC_Straumur_Kortalan::fresh_order( $order_id );
+			$current  = null !== $stored ? $stored : $order;
+			$finished = $current->is_paid() || ! $current->has_status( WC_Straumur_Kortalan::PAYABLE_STATUSES );
+
+			// A refund names the payment by this reference. The shopper's return stores it too, but a
+			// shopper who never comes back leaves the webhook as the only place it arrives.
+			if ( '' !== $payfac_reference && '' === (string) $current->get_meta( '_straumur_payfac_reference' ) ) {
+				$order->update_meta_data( '_straumur_payfac_reference', $payfac_reference );
+			}
+
+			if ( $finished ) {
+				// Paid already, or no longer waiting for a payment: record the event, change no status.
+				$order->add_order_note( $note );
+			} else {
+				// An order started with the Straumur Kortalán option may have been moved to the card option
+				// while the shopper was in the application. An order started with the card option, where the
+				// shopper picked Kortalán on the payment page, stays a card option order.
+				if ( WC_Straumur_Settings::KORTALAN_GATEWAY_ID === WC_Straumur_Return_Guard::session_gateway( $order ) ) {
+					WC_Straumur_Kortalan::set_as_payment_method( $order );
+				}
+
+				self::maybe_mark_order_paid( $order, $note );
+			}
+
+			// An order that was already paid is not saved by the lines above.
+			$order->save();
+		} finally {
+			if ( $locked ) {
+				WC_Straumur_Kortalan::unlock( $order_id );
+			}
 		}
 
-		self::maybe_mark_order_paid( $order, $note );
 		return true;
 	}
 
