@@ -4,7 +4,7 @@ Tags: woocommerce, payments, straumur, subscriptions
 Requires at least: 5.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.2.4
+Stable tag: 2.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -80,6 +80,16 @@ These details are available from the Straumur merchant dashboard at [https://thj
 - **HMAC Key** *(Required)*: Obtain from Straumur service portal.
 - **Webhook URL** *(Required)*: Configure this URL in the Straumur dashboard.
 
+**Straumur Kortalán** is a separate payment option with its own settings page (WooCommerce → Settings → Payments → Straumur Kortalán). It uses the API key, HMAC key and test mode above, and can be used together with Straumur Payments or on its own: the shared settings apply even when the Straumur Payments option is switched off.
+
+- **Enable Straumur Kortalán** *(Optional, off by default)*: Shows Straumur Kortalán as its own payment option. Shoppers who pick it go straight to the Kortalán application. Requires Kortalán on your Straumur terminal. The option is shown when Straumur has Kortalán enabled for the terminal and Kortalán will finance the order amount; for other amounts it is not offered.
+- **Terminal** *(On by default)*: Straumur Kortalán uses the Payment Page Terminal Identifier above. Uncheck only when Straumur Kortalán is on a different terminal than your card payments.
+- **Kortalán Terminal Identifier** *(Editable when Terminal is unchecked)*: The terminal Straumur has enabled Straumur Kortalán on. While Terminal is checked it shows the Payment Page Terminal Identifier and cannot be changed.
+- **Title** *(Optional)*: Display name shown at checkout. Defaults to Straumur Kortalán.
+- **Description** *(Optional)*: Short description shown to customers.
+
+Subscriptions cannot be paid with Straumur Kortalán, and Straumur Kortalán orders cannot be refunded from WooCommerce.
+
 All credentials available at [https://thjonustuvefur.straumur.is/](https://thjonustuvefur.straumur.is/) upon registration.
 
 == Screenshots ==
@@ -87,6 +97,11 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 
 == Changelog ==
 = 2.3.0 =
+* Added: Straumur Kortalán as its own payment option at checkout, next to Straumur Payments, in both the classic and the block checkout. A shopper who picks it goes straight to the Kortalán application instead of the Straumur payment page. Switch it on under WooCommerce → Settings → Payments → Straumur Kortalán; it is off until you do, and it needs Kortalán enabled on your Straumur terminal
+* Straumur Kortalán can be offered on its own, with the Straumur Payments option switched off, and can use a different terminal than card payments (Kortalán Terminal Identifier)
+* The Straumur Kortalán option is only shown when Straumur has Kortalán enabled for the terminal and Kortalán will finance the order amount. Kortalán orders are always captured, whatever the capture setting says
+* A Straumur Kortalán order is marked paid when the shopper returns from an approved application, without waiting for the webhook
+* An order whose shopper never returns from the Kortalán application is checked with Straumur, first after 15 minutes and again after the payment session expires, and is marked paid or cancelled. An order WooCommerce had already cancelled as unpaid is marked paid if the loan turns out to be approved, with a note asking you to check stock
 * Added: Customers can change the card on a subscription. The "Change payment" button on the subscription in My account opens the Straumur payment page, where the new card is saved without a charge and used for future renewals. Requires WooCommerce Subscriptions
 * Fixed: When an automatic renewal fails and the customer pays it with another card, that card is now saved and used for the following renewals. The next renewal used to charge the old card again
 * Fixed: A failed renewal can be paid with Straumur from the checkout. WooCommerce Subscriptions only offers payment methods there that support changing the card
@@ -168,6 +183,9 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * Partial refunds meta storage
 
 == Upgrade Notice ==
+
+= 2.3.0 =
+Adds Straumur Kortalán as its own payment option at checkout, off until you switch it on, and lets customers change the card on a subscription. Existing settings are unchanged.
 
 = 2.2.4 =
 Security release. The return from the payment page is now tied to the order and its own payment session. Update as soon as possible.

@@ -21,6 +21,9 @@ class WC_Order {
 	private $payment_method;
 
 	/** @var string */
+	public $payment_method_title = '';
+
+	/** @var string */
 	private $status = 'pending';
 
 	/** @var array<string, mixed> */
@@ -53,6 +56,10 @@ class WC_Order {
 
 	public function set_payment_method( string $payment_method ): void {
 		$this->payment_method = $payment_method;
+	}
+
+	public function set_payment_method_title( string $title ): void {
+		$this->payment_method_title = $title;
 	}
 
 	/** @var bool A subscription the customer renews by hand. */
@@ -94,10 +101,21 @@ class WC_Order {
 		return count( $this->notes );
 	}
 
-	public function payment_complete(): bool {
+	public function payment_complete( string $transaction_id = '' ): bool {
 		$this->paid   = true;
 		$this->status = 'processing';
 		return true;
+	}
+
+	public function is_paid(): bool {
+		return $this->paid;
+	}
+
+	/**
+	 * @param string|string[] $status
+	 */
+	public function has_status( $status ): bool {
+		return in_array( $this->status, (array) $status, true );
 	}
 
 	public function needs_processing(): bool {

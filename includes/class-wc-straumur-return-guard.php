@@ -29,6 +29,50 @@ class WC_Straumur_Return_Guard {
 	const CHECKOUT_REFERENCE_META = '_straumur_checkout_reference';
 
 	/**
+	 * Order meta holding the ID of the gateway that created that session.
+	 *
+	 * The order's own payment method cannot answer this: WooCommerce can change it while the
+	 * shopper is away or after they come back (seen on the order's pay page, which a shopper
+	 * returning from an abandoned payment lands on).
+	 */
+	const SESSION_GATEWAY_META = '_straumur_session_gateway';
+
+	/**
+	 * Remember the payment session a gateway created for an order. The caller saves the order.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order              The order.
+	 * @param string    $checkout_reference The checkout reference of the new session.
+	 * @param string    $gateway_id         The gateway that created it.
+	 * @return void
+	 */
+	public static function remember_session( $order, string $checkout_reference, string $gateway_id ): void {
+		$order->update_meta_data( self::CHECKOUT_REFERENCE_META, $checkout_reference );
+		$order->update_meta_data( self::SESSION_GATEWAY_META, $gateway_id );
+	}
+
+	/**
+	 * The gateway that created the session stored on an order.
+	 *
+	 * An order whose session was created before this was recorded answers with its payment method.
+	 *
+	 * @since 2.3.0
+	 *
+	 * @param \WC_Order $order The order.
+	 * @return string Gateway ID.
+	 */
+	public static function session_gateway( $order ): string {
+		$recorded = $order->get_meta( self::SESSION_GATEWAY_META );
+
+		if ( is_string( $recorded ) && WC_Straumur_Settings::is_straumur_gateway( $recorded ) ) {
+			return $recorded;
+		}
+
+		return (string) $order->get_payment_method();
+	}
+
+	/**
 	 * Subscription meta holding the checkout references of its recent card change sessions.
 	 *
 	 * @since 2.3.0
@@ -246,9 +290,11 @@ class WC_Straumur_Return_Guard {
 	 * @param \WC_Order $order         The order named in the return URL.
 	 * @param string    $order_key     The order key sent with the return.
 	 * @param string    $url_reference The checkoutReference sent with the return, '' when absent.
+	 * @param string    $gateway_id    The gateway whose return URL was requested. A return to one
+	 *                                 gateway cannot act on an order paid with the other.
 	 * @return string The checkout reference stored on the order, or '' to refuse the return.
 	 */
-	public static function bound_checkout_reference( $order, string $order_key, string $url_reference ): string {
+	public static function bound_checkout_reference( $order, string $order_key, string $url_reference, string $gateway_id = 'straumur' ): string {
 		$expected_key = (string) $order->get_order_key();
 
 		if ( '' === $expected_key || '' === $order_key || ! hash_equals( $expected_key, $order_key ) ) {
@@ -264,14 +310,27 @@ class WC_Straumur_Return_Guard {
 		// A customer can finish an earlier card change after starting another (two tabs, or the
 		// back button). The return then carries that earlier session, which this shop created
 		// for the same subscription, so it is the one to ask about.
-		if ( '' !== $url_reference && self::is_card_change_reference( $order, $url_reference ) ) {
+		// Card changes belong to the card option: the Straumur Kortalán option has no subscriptions.
+		$card_option = WC_Straumur_Settings::GATEWAY_ID === $gateway_id;
+
+		if ( $card_option && '' !== $url_reference && self::is_card_change_reference( $order, $url_reference ) ) {
 			return $url_reference;
 		}
 
 		// A subscription only moves to Straumur once the new card has arrived, so the return
 		// from a card change is also accepted while it is still on another payment method.
-		if ( 'straumur' !== $order->get_payment_method() && ! self::is_card_change_reference( $order, $stored_reference ) ) {
-			return '';
+		$card_change = $card_option && self::is_card_change_reference( $order, $stored_reference );
+
+		if ( ! $card_change ) {
+			// An order that has since been moved to another provider's payment method is left alone.
+			if ( ! WC_Straumur_Settings::is_straumur_gateway( (string) $order->get_payment_method() ) ) {
+				return '';
+			}
+
+			// The session, not the order's current payment method, decides which gateway may ask about it.
+			if ( self::session_gateway( $order ) !== $gateway_id ) {
+				return '';
+			}
 		}
 
 		// Straumur adds the reference to the return URL. It is never trusted, only compared.
