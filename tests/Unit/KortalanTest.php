@@ -225,6 +225,7 @@ final class KortalanTest extends TestCase {
 	// -----------------------------------------------------------------
 
 	public function test_unpaid_order_is_marked_paid_with_a_kortalan_note(): void {
+		$this->stub_finishing();
 		Functions\when( 'get_option' )->justReturn( array() );
 		$order = new WC_Order( 2001, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
 
@@ -239,6 +240,7 @@ final class KortalanTest extends TestCase {
 	}
 
 	public function test_order_woocommerce_moved_to_the_card_option_is_a_kortalan_order_again_when_paid(): void {
+		$this->stub_finishing();
 		Functions\when( 'get_option' )->justReturn( array() );
 		$order = new WC_Order( 2003, WC_Straumur_Settings::GATEWAY_ID );
 
@@ -249,6 +251,7 @@ final class KortalanTest extends TestCase {
 	}
 
 	public function test_order_the_webhook_already_paid_gets_no_second_note(): void {
+		$this->stub_finishing();
 		$order = new WC_Order( 2002, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
 		$order->payment_complete();
 
@@ -256,6 +259,291 @@ final class KortalanTest extends TestCase {
 
 		$this->assertSame( array(), $order->notes );
 		$this->assertSame( 'PF778', $order->get_meta( '_straumur_payfac_reference' ) );
+	}
+
+	// -----------------------------------------------------------------
+	// Finishing a payment while another request is working on the same order.
+	// -----------------------------------------------------------------
+
+	private const SESSION = 'kortalan-session-1';
+
+	/** @var array<int, WC_Order> Orders as they are stored: what wc_get_order() answers with. */
+	private $stored = array();
+
+	/** @var array<string, mixed> Transients. */
+	private $transients = array();
+
+	/** @var array<int, array<int, mixed>> Checks scheduled: order ID, reference, attempt. */
+	private $scheduled = array();
+
+	/**
+	 * Stub what record_paid() and check_order() use besides the order itself.
+	 */
+	private function stub_finishing(): void {
+		Functions\when( 'get_option' )->justReturn( array() );
+		Functions\when( 'sanitize_text_field' )->returnArg();
+		Functions\when( 'absint' )->alias(
+			static function ( $value ) {
+				return abs( (int) $value );
+			}
+		);
+		Functions\when( 'wc_get_order' )->alias(
+			function ( $id ) {
+				return $this->stored[ (int) $id ] ?? false;
+			}
+		);
+		Functions\when( 'get_transient' )->alias(
+			function ( $key ) {
+				return $this->transients[ $key ] ?? false;
+			}
+		);
+		Functions\when( 'set_transient' )->alias(
+			function ( $key, $value ) {
+				$this->transients[ $key ] = $value;
+				return true;
+			}
+		);
+		Functions\when( 'delete_transient' )->alias(
+			function ( $key ) {
+				unset( $this->transients[ $key ] );
+				return true;
+			}
+		);
+		Functions\when( 'as_schedule_single_action' )->alias(
+			function ( $when, $hook, $args ) {
+				$this->scheduled[] = $args;
+				return 1;
+			}
+		);
+	}
+
+	/**
+	 * An unpaid order whose shopper went to the Kortalán application, as it is stored.
+	 */
+	private function pending_order( int $id, string $status = 'pending', string $reference = self::SESSION ): WC_Order {
+		$order = new WC_Order( $id, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+		\Straumur\Payments\WC_Straumur_Return_Guard::remember_session( $order, $reference, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+		if ( 'pending' !== $status ) {
+			$order->update_status( $status );
+		}
+		$this->stored[ $id ] = $order;
+
+		return $order;
+	}
+
+	/**
+	 * A Straumur API that answers the status call, and can change the stored order while it does.
+	 *
+	 * @param mixed         $answer   The status answer.
+	 * @param callable|null $meanwhile What another request does to the order while Straumur answers.
+	 */
+	private function status_api( $answer, ?callable $meanwhile = null ): object {
+		return new class( $answer, $meanwhile ) {
+			/** @var mixed */
+			private $answer;
+			/** @var callable|null */
+			private $meanwhile;
+			/** @var int */
+			public $calls = 0;
+
+			public function __construct( $answer, ?callable $meanwhile ) {
+				$this->answer    = $answer;
+				$this->meanwhile = $meanwhile;
+			}
+
+			public function get_kortalan_status( string $reference ) {
+				++$this->calls;
+				if ( $this->meanwhile ) {
+					( $this->meanwhile )();
+				}
+				return $this->answer;
+			}
+		};
+	}
+
+	public function test_check_marks_an_approved_order_paid(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3001 );
+
+		WC_Straumur_Kortalan::check_order( 3001, self::SESSION, 1, $this->status_api( array( 'status' => 'Completed', 'payfacReference' => 'PF31' ) ) );
+
+		$this->assertTrue( $order->paid );
+		$this->assertSame( array( 'Straumur confirmed the Straumur Kortalán payment. Reference: PF31.' ), $order->notes );
+		$this->assertSame( array(), $this->transients, 'the lock is released' );
+	}
+
+	public function test_check_cancels_an_order_whose_session_expired(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3002 );
+
+		WC_Straumur_Kortalan::check_order( 3002, self::SESSION, 1, $this->status_api( array( 'status' => 'Expired' ) ) );
+
+		$this->assertSame( 'cancelled', $order->get_status() );
+		$this->assertFalse( $order->paid );
+		$this->assertSame( array(), $this->scheduled );
+	}
+
+	public function test_order_the_webhook_paid_while_straumur_answered_is_not_paid_twice(): void {
+		$this->stub_finishing();
+		$this->pending_order( 3003 );
+
+		// Another request, the webhook, pays the order while this one waits for the status.
+		$paid_by_webhook = function (): void {
+			$stored = $this->pending_order( 3003 );
+			$stored->payment_complete();
+			$stored->add_order_note( 'paid by the webhook' );
+		};
+
+		WC_Straumur_Kortalan::check_order( 3003, self::SESSION, 1, $this->status_api( array( 'status' => 'Completed', 'payfacReference' => 'PF33' ), $paid_by_webhook ) );
+
+		$this->assertSame( array( 'paid by the webhook' ), $this->stored[3003]->notes );
+		$this->assertSame( '', (string) $this->stored[3003]->get_meta( '_straumur_payfac_reference' ), 'nothing was written to the paid order' );
+	}
+
+	public function test_return_does_not_pay_an_order_the_webhook_paid_while_straumur_answered(): void {
+		$this->stub_finishing();
+		$as_the_return_read_it = new WC_Order( 3004, WC_Straumur_Settings::KORTALAN_GATEWAY_ID );
+		$stored                = $this->pending_order( 3004 );
+		$stored->payment_complete();
+
+		$this->assertFalse( WC_Straumur_Kortalan::record_paid( $as_the_return_read_it, 'PF34' ) );
+
+		$this->assertFalse( $as_the_return_read_it->paid, 'the stale copy is not written' );
+		$this->assertSame( array(), $stored->notes );
+		$this->assertSame( 'PF34', $stored->get_meta( '_straumur_payfac_reference' ) );
+	}
+
+	public function test_expired_session_does_not_cancel_an_order_the_shopper_started_to_pay_again(): void {
+		$this->stub_finishing();
+		$this->pending_order( 3005 );
+
+		// The shopper starts a new payment while this request waits for the status of the old one.
+		$new_attempt = function (): void {
+			$this->pending_order( 3005, 'pending', 'kortalan-session-2' );
+		};
+
+		WC_Straumur_Kortalan::check_order( 3005, self::SESSION, 1, $this->status_api( array( 'status' => 'Expired' ), $new_attempt ) );
+
+		$this->assertSame( 'pending', $this->stored[3005]->get_status() );
+		$this->assertSame( array(), $this->stored[3005]->notes );
+	}
+
+	public function test_check_leaves_the_order_alone_while_another_request_is_finishing_it(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3006 );
+		$this->transients[ WC_Straumur_Kortalan::FINALIZE_LOCK_PREFIX . '3006' ] = 1;
+
+		WC_Straumur_Kortalan::check_order( 3006, self::SESSION, 2, $this->status_api( array( 'status' => 'Expired' ) ) );
+
+		$this->assertSame( 'pending', $order->get_status() );
+		$this->assertSame( array(), $order->notes );
+		$this->assertSame( array( array( 3006, self::SESSION, 2 ) ), $this->scheduled, 'the same check is tried again later' );
+		$this->assertArrayHasKey( WC_Straumur_Kortalan::FINALIZE_LOCK_PREFIX . '3006', $this->transients, 'the other request keeps its lock' );
+	}
+
+	public function test_return_leaves_the_order_alone_while_another_request_is_finishing_it(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3007 );
+		$this->transients[ WC_Straumur_Kortalan::FINALIZE_LOCK_PREFIX . '3007' ] = 1;
+
+		$this->assertFalse( WC_Straumur_Kortalan::record_paid( $order, 'PF37' ) );
+
+		$this->assertFalse( $order->paid );
+		$this->assertSame( array(), $order->notes );
+	}
+
+	public function test_the_lock_is_released_when_marking_the_order_paid_fails(): void {
+		$this->stub_finishing();
+		$order               = $this->pending_order( 3008 );
+		$order->fail_on_save = new \RuntimeException( 'database gone' );
+
+		try {
+			WC_Straumur_Kortalan::record_paid( $order, 'PF38' );
+			$this->fail( 'the failure should reach the caller' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( array(), $this->transients );
+		}
+	}
+
+	// -----------------------------------------------------------------
+	// An order WooCommerce cancelled as unpaid before the payment was settled.
+	// -----------------------------------------------------------------
+
+	public function test_cancelled_order_with_an_approved_loan_is_marked_paid_with_a_stock_warning(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3010, 'cancelled' );
+
+		WC_Straumur_Kortalan::check_order( 3010, self::SESSION, 1, $this->status_api( array( 'status' => 'Completed', 'payfacReference' => 'PF40' ) ) );
+
+		$this->assertTrue( $order->paid );
+		$this->assertCount( 2, $order->notes );
+		$this->assertStringContainsString( 'had been cancelled as unpaid', $order->notes[1] );
+	}
+
+	public function test_cancelled_order_is_checked_again_while_straumur_gives_no_answer(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3011, 'cancelled' );
+
+		WC_Straumur_Kortalan::check_order( 3011, self::SESSION, 4, $this->status_api( false ) );
+
+		$this->assertSame( array( array( 3011, self::SESSION, 5 ) ), $this->scheduled );
+		$this->assertSame( array(), $order->notes );
+	}
+
+	public function test_cancelled_order_gets_a_note_when_the_last_check_has_no_answer(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3012, 'cancelled' );
+
+		WC_Straumur_Kortalan::check_order( 3012, self::SESSION, WC_Straumur_Kortalan::MAX_CHECKS, $this->status_api( false ) );
+
+		$this->assertSame( 'cancelled', $order->get_status() );
+		$this->assertSame( array(), $this->scheduled );
+		$this->assertCount( 1, $order->notes );
+		$this->assertStringContainsString( 'cancelled as unpaid, and Straumur could not confirm', $order->notes[0] );
+		$this->assertStringContainsString( 'merchant portal', $order->notes[0] );
+	}
+
+	public function test_cancelled_order_whose_session_expired_stays_cancelled_without_a_note(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3013, 'cancelled' );
+
+		WC_Straumur_Kortalan::check_order( 3013, self::SESSION, WC_Straumur_Kortalan::MAX_CHECKS, $this->status_api( array( 'status' => 'Expired' ) ) );
+
+		$this->assertSame( 'cancelled', $order->get_status() );
+		$this->assertSame( array(), $order->notes );
+		$this->assertSame( array(), $this->scheduled );
+	}
+
+	public function test_pending_order_gets_the_look_it_up_note_when_the_last_check_has_no_answer(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3014 );
+
+		WC_Straumur_Kortalan::check_order( 3014, self::SESSION, WC_Straumur_Kortalan::MAX_CHECKS, $this->status_api( false ) );
+
+		$this->assertSame( 'pending', $order->get_status() );
+		$this->assertCount( 1, $order->notes );
+		$this->assertStringContainsString( 'before fulfilling or cancelling this order', $order->notes[0] );
+	}
+
+	public function test_early_check_never_cancels(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3015 );
+
+		WC_Straumur_Kortalan::check_order( 3015, self::SESSION, WC_Straumur_Kortalan::EARLY_CHECK, $this->status_api( array( 'status' => 'Expired' ) ) );
+
+		$this->assertSame( 'pending', $order->get_status() );
+		$this->assertSame( array(), $this->scheduled );
+	}
+
+	public function test_paid_order_is_not_asked_about(): void {
+		$this->stub_finishing();
+		$order = $this->pending_order( 3016 );
+		$order->payment_complete();
+		$api = $this->status_api( array( 'status' => 'Expired' ) );
+
+		WC_Straumur_Kortalan::check_order( 3016, self::SESSION, 1, $api );
+
+		$this->assertSame( 0, $api->calls );
 	}
 
 	// -----------------------------------------------------------------

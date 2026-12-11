@@ -660,3 +660,7 @@ msgstr "Þessi pöntun hafði verið felld niður sem ógreidd, en greiðsla me�
 #: includes/class-wc-straumur-settings.php
 msgid "Shows Straumur Kortalán as its own payment option at checkout. Shoppers who pick it go straight to the Kortalán application. Kortalán must be enabled on the terminal by Straumur. It is offered only for order amounts Kortalán will finance. It can be used with or without the Straumur Payments option."
 msgstr "Sýnir Straumur Kortalán sem sérstakan greiðslumáta í greiðsluferlinu. Kaupendur sem velja hann fara beint í umsókn um Kortalán. Straumur þarf að hafa virkjað Kortalán á útstöðinni. Hann er aðeins í boði fyrir pöntunarupphæðir sem Kortalán fjármagnar. Hægt er að nota hann með eða án greiðslumátans Straumur Payments."
+
+#: includes/class-wc-straumur-kortalan.php
+msgid "This order was cancelled as unpaid, and Straumur could not confirm whether its Straumur Kortalán payment went through. Look the payment up in the Straumur merchant portal."
+msgstr "Þessi pöntun var felld niður sem ógreidd og Straumur gat ekki staðfest hvort greiðsla hennar með Straumur Kortalán gekk í gegn. Flettu greiðslunni upp á þjónustuvef Straums."
