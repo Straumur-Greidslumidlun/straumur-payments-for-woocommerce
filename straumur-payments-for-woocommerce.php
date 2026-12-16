@@ -198,6 +198,7 @@ function init(): void {
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-api.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-order-handler.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-return-guard.php';
+	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-saved-card.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-payment-gateway.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-kortalan.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-kortalan-gateway.php';
@@ -239,6 +240,9 @@ function init(): void {
 
 	// A payment session is never copied between an order and a subscription, in either direction.
 	add_filter( 'wc_subscriptions_object_data', __NAMESPACE__ . '\\straumur_exclude_session_from_subscription_copies' );
+
+	// Show which card a subscription is charged to, in My account and in the admin.
+	add_filter( 'woocommerce_subscription_payment_method_to_display', array( WC_Straumur_Saved_Card::class, 'show_on_subscription' ), 10, 2 );
 
 	// A subscription that moves to another payment method drops its pending Straumur card changes.
 	add_action(
