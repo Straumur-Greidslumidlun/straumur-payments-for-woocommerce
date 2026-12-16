@@ -520,39 +520,8 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 			$this->context
 		);
 
-		// Retrieve the customer's default payment token for this gateway.
-		$tokens        = \WC_Payment_Tokens::get_customer_tokens( $order->get_user_id(), $this->id );
-		$default_token = null;
-		$newest_token  = null;
-
-		if ( ! empty( $tokens ) ) {
-			foreach ( $tokens as $token ) {
-				if ( method_exists( $token, 'is_default' ) && $token->is_default() ) {
-					$default_token = $token;
-					break;
-				}
-				if ( null === $newest_token || $token->get_id() > $newest_token->get_id() ) {
-					$newest_token = $token;
-				}
-			}
-		}
-
-		// WooCommerce keeps one default card per customer across all payment methods, so a card
-		// saved with another gateway takes the default away. Fall back to the Straumur card the
-		// customer chose last, and to the newest one when that is not known.
-		if ( ! $default_token && ! empty( $tokens ) ) {
-			$chosen_id = (int) get_user_meta( $order->get_user_id(), '_straumur_payment_token', true );
-			foreach ( $tokens as $token ) {
-				if ( $chosen_id > 0 && (int) $token->get_id() === $chosen_id ) {
-					$default_token = $token;
-					break;
-				}
-			}
-		}
-
-		if ( ! $default_token ) {
-			$default_token = $newest_token;
-		}
+		// The card the customer's automatic payments are charged to, the one shown on the subscription.
+		$default_token = WC_Straumur_Saved_Card::in_use( (int) $order->get_user_id() );
 
 		if ( ! $default_token ) {
 			$this->logger->error(

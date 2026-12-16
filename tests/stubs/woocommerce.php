@@ -225,6 +225,10 @@ class WC_Payment_Token_CC {
 		$this->data['card_type'] = $value;
 	}
 
+	public function get_card_type(): string {
+		return $this->data['card_type'];
+	}
+
 	public function set_last4( string $value ): void {
 		$this->data['last4'] = $value;
 	}

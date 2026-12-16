@@ -65,6 +65,7 @@ straumur-payments-for-woocommerce/
 │   ├── class-wc-straumur-settings.php           # Settings fields, getters, payment logo registry
 │   ├── class-wc-straumur-order-handler.php      # Order lifecycle management
 │   ├── class-wc-straumur-return-guard.php       # Accepts a return from Hosted Checkout only for the order's own session and key
+│   ├── class-wc-straumur-saved-card.php         # Which saved card a customer's renewals are charged to, and its text on a subscription
 │   ├── class-wc-straumur-kortalan-gateway.php   # Second gateway "Straumur Kortalán" (id straumur_kortalan): straight to the Kortalán application
 │   ├── class-wc-straumur-kortalan.php           # Kortalán availability per amount (cached), status outcomes, follow-up check of pending orders
 │   ├── class-wc-straumur-block-support.php      # WooCommerce blocks integration
@@ -248,6 +249,7 @@ Add a setting by adding its field to `get_form_fields()` and a getter. Decide wh
 - The checkout reference meta is never copied between an order and a subscription (`wc_subscriptions_object_data` filter)
 - A renewal order paid by hand also saves its card (`order_saves_card()`)
 - The saved card is per customer (the default Straumur token), not per subscription. Change by an admin is not supported. Because of that, the order of the sessions that save a card is kept per customer as well as per subscription: each card change session's start time is stored with it (`CARD_CHANGE_STARTED_META`), an order whose payment page saves the card stores its own (`CARD_SAVE_STARTED_META`), and the customer's user meta holds the start time of the session whose card is in use (`CUSTOMER_CARD_CHANGE_META`). A webhook of a session started earlier does not replace that card (`customer_has_later_card()`): the order is still paid and gets a note, and a card change still finishes its subscription (move to Straumur, automatic renewal) with a note naming the card in use. Ties within one second and two webhooks processed at the same instant are not ordered; there is no customer lock
+- Which card is in use is decided in one place, `WC_Straumur_Saved_Card::in_use()` (default Straumur token, then the one the customer chose last, then the newest). Renewals charge that card and a subscription shows it (`show_on_subscription()` on `woocommerce_subscription_payment_method_to_display`: brand and last four digits only). Do not pick the token anywhere else
 - A subscription that moves to another payment method drops its pending Straumur card change sessions (`WC_Straumur_Return_Guard::forget_card_changes_on_other_method()` on `woocommerce_subscription_payment_method_updated`), so a late Straumur webhook cannot move it back
 - Token-based payment handling for recurring transactions
 

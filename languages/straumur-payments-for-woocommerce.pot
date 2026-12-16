@@ -731,3 +731,12 @@ msgstr ""
 #: includes/class-wc-straumur-webhook-handler.php:1250
 msgid "Card ending in %1$s was not saved for automatic subscription payments: the customer has saved another card since starting this payment. The card ending in %2$s is the one in use."
 msgstr ""
+
+#: includes/class-wc-straumur-saved-card.php:117
+msgid "Card"
+msgstr ""
+
+#. translators: 1: card brand, for example Visa. 2: last four digits of the card number.
+#: includes/class-wc-straumur-saved-card.php:121
+msgid "%1$s ending in %2$s"
+msgstr ""
