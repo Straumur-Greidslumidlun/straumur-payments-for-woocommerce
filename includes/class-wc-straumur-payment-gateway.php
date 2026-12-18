@@ -640,14 +640,19 @@ class WC_Straumur_Payment_Gateway extends WC_Payment_Gateway {
 				'redirect' => $redirect_url,
 			);
 		} else {
+			// Written before the status changes: a failure in what the change sets off (the e-mails,
+			// say) must not lose the reason. HTTP status 0 means Straumur did not answer.
+			$this->logger->error(
+				'Subscription payment failed for order ' . $order->get_id()
+				. '. HTTP status: ' . $api->get_last_http_code()
+				. '. Error code: ' . ( '' !== $api->get_last_error_code() ? $api->get_last_error_code() : 'none' )
+				. '. Response: ' . wp_json_encode( WC_Straumur_Log_Redactor::summarize( (array) $response ) ),
+				$this->context
+			);
 			$order->update_status(
 				'failed',
 				esc_html__( 'Token payment failed.', 'straumur-payments-for-woocommerce' )
-			);
-			$this->logger->error(
-				'Subscription payment failed for order ' . $order->get_id()
-				. '. Response: ' . wp_json_encode( WC_Straumur_Log_Redactor::summarize( (array) $response ) ),
-				$this->context
+				. ' ' . esc_html( $api->describe_token_payment_failure( (array) $response ) )
 			);
 
 			return array( 'result' => 'failure' );
