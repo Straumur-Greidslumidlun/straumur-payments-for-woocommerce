@@ -63,6 +63,7 @@ straumur-payments-for-woocommerce/
 │   ├── class-wc-straumur-payment-gateway.php    # Main payment gateway, checkout logos (get_icon)
 │   ├── class-wc-straumur-api.php                # API communication layer
 │   ├── class-wc-straumur-settings.php           # Settings fields, getters, payment logo registry
+│   ├── class-wc-straumur-payment-logos.php      # Which logos Straumur has enabled for the store: stored answer, background refresh
 │   ├── class-wc-straumur-order-handler.php      # Order lifecycle management
 │   ├── class-wc-straumur-return-guard.php       # Accepts a return from Hosted Checkout only for the order's own session and key
 │   ├── class-wc-straumur-saved-card.php         # Which saved card a customer's renewals are charged to, and its text on a subscription
@@ -116,7 +117,7 @@ straumur-payments-for-woocommerce/
 #### 3. Settings Management (`WC_Straumur_Settings`)
 - Form field definitions (`get_form_fields()`) for the gateway settings page
 - One static getter per setting, reading the cached `woocommerce_straumur_settings` option
-- Payment method logo registry and `get_payment_logos()`; a store that never saved the setting gets the four default logos
+- Payment method logo registry and `get_payment_logos()`. Since 2.4.0 the logos are what Straumur has enabled for the store minus the ones the merchant hides (`hidden_payment_logos`): `WC_Straumur_Payment_Logos` asks `POST paymentmethods` for the payment page terminal with a fixed reference amount (Kortalán is listed only for an amount it finances) and stores the answer per currency in the option `straumur_detected_payment_logos`, for one terminal and mode. The checkout only reads the stored answer (`for_checkout()`); a missing or day-old answer queues an Action Scheduler refresh, and saving the settings asks at once. Do not call Straumur while a checkout is built. A refusal, no answer or an empty list keeps the last answer. Until the first answer the value of the removed `payment_logos` picker (2.2.0 to 2.3.0) is shown, or the four default logos
 
 #### 4. Order Handler (`WC_Straumur_Order_Handler`)
 - Manages order lifecycle transitions

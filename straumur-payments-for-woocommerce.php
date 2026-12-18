@@ -8,7 +8,7 @@
  * Author URI:      https://straumur.is
  * Text Domain:     straumur-payments-for-woocommerce
  * Domain Path:     /languages
- * Version:         2.3.0
+ * Version:         2.4.0
  * Requires Plugins: woocommerce
  * WC requires at least: 8.1
  * WC tested up to: 11.1.2
@@ -36,7 +36,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Define plugin constants.
  * Previous version: 2.0.4
  */
-define( 'STRAUMUR_PAYMENTS_VERSION', '2.3.0' );
+define( 'STRAUMUR_PAYMENTS_VERSION', '2.4.0' );
 define( 'STRAUMUR_PAYMENTS_MAIN_FILE', __FILE__ );
 define( 'STRAUMUR_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'STRAUMUR_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -199,6 +199,7 @@ function init(): void {
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-order-handler.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-return-guard.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-saved-card.php';
+	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-payment-logos.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-payment-gateway.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-kortalan.php';
 	require_once STRAUMUR_PAYMENTS_PLUGIN_DIR . 'includes/class-wc-straumur-kortalan-gateway.php';
@@ -278,6 +279,17 @@ function init(): void {
 		array( __NAMESPACE__ . '\\WC_Straumur_Kortalan', 'check_order' ),
 		10,
 		3
+	);
+
+	// Checkout logos follow what Straumur has enabled for the store: asked in the background
+	// (Action Scheduler) and at once after the Straumur Payments settings are saved.
+	add_action( WC_Straumur_Payment_Logos::REFRESH_ACTION, array( WC_Straumur_Payment_Logos::class, 'refresh' ), 10, 1 );
+	add_action(
+		'woocommerce_update_options_payment_gateways_straumur',
+		static function () {
+			WC_Straumur_Payment_Logos::refresh_after_save();
+		},
+		30
 	);
 
 	// Declare HPOS (High Performance Order Storage) compatibility.

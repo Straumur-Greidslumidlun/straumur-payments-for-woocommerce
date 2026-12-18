@@ -67,15 +67,17 @@ class WC_Straumur_Settings {
 	private static array $cached_settings = array();
 
 	/**
-	 * Payment method logos the merchant can show at checkout, in display order.
+	 * Payment method logos the checkout can show, in display order.
 	 * Each entry is the logo label and its file under assets/images.
 	 *
 	 * @since 2.2.0
+	 * @since 2.4.0 Maestro and AliPay.
 	 * @var array
 	 */
 	private static array $payment_logos = array(
 		'visa'       => array( 'Visa', 'visa-logo.png' ),
 		'mastercard' => array( 'Mastercard', 'mastercard.png' ),
+		'maestro'    => array( 'Maestro', 'maestro.svg' ),
 		'amex'       => array( 'American Express', 'amex.svg' ),
 		'diners'     => array( 'Diners', 'diners.svg' ),
 		'discover'   => array( 'Discover', 'discover.svg' ),
@@ -84,11 +86,13 @@ class WC_Straumur_Settings {
 		'googlepay'  => array( 'Google Pay', 'googlepay.png' ),
 		'applepay'   => array( 'Apple Pay', 'applepay.png' ),
 		'wechatpay'  => array( 'WeChat Pay', 'wechatpay.svg' ),
+		'alipay'     => array( 'AliPay', 'alipay.svg' ),
 		'kortalan'   => array( 'Straumur Kortalán', 'kortalan.svg' ),
 	);
 
 	/**
-	 * Logos shown before the merchant chooses any, matching what earlier versions always showed.
+	 * Logos shown while Straumur has not yet said what the store has, on a store that never
+	 * chose any with the picker of 2.2.0 to 2.3.0.
 	 *
 	 * @since 2.2.0
 	 * @var array
@@ -140,13 +144,13 @@ class WC_Straumur_Settings {
 				'default'     => esc_html__( 'Pay via Straumur Hosted Checkout.', 'straumur-payments-for-woocommerce' ),
 				'desc_tip'    => true,
 			),
-			'payment_logos'               => array(
-				'title'             => esc_html__( 'Payment method logos', 'straumur-payments-for-woocommerce' ),
+			'hidden_payment_logos'        => array(
+				'title'             => esc_html__( 'Hide payment method logos', 'straumur-payments-for-woocommerce' ),
 				'type'              => 'multiselect',
 				'class'             => 'wc-enhanced-select',
 				// Keep the dropdown open while picking, so several logos can be chosen in one go.
 				'custom_attributes' => array( 'data-close-on-select' => 'false' ),
-				'default'           => self::$default_payment_logos,
+				'default'           => array(),
 				'options'           => array_map(
 					static function ( array $logo ): string {
 						return $logo[0];
@@ -154,9 +158,9 @@ class WC_Straumur_Settings {
 					self::$payment_logos
 				),
 				'description'       => esc_html__(
-					'Logos shown next to the Straumur payment option at checkout. This only changes the logos. Which payment methods shoppers can use on the payment page is set up by Straumur.',
+					'The logos next to the Straumur payment option at checkout follow the payment methods and card brands Straumur has enabled for your store. The list is fetched again once a day and when these settings are saved. Choose the logos you do not want to show.',
 					'straumur-payments-for-woocommerce'
-				),
+				) . '<br>' . esc_html( self::payment_logo_status() ),
 				'desc_tip'          => false,
 			),
 			'theme_key'                   => array(
@@ -570,27 +574,26 @@ class WC_Straumur_Settings {
 	}
 
 	/**
-	 * Get the payment method logos the merchant has chosen to show at checkout.
+	 * Get the payment method logos to show at checkout.
 	 *
-	 * Stores that have never saved this setting get the default set, so upgrading
-	 * does not change their checkout. A saved empty selection shows no logos.
+	 * They are the payment methods and card brands Straumur has enabled for the store
+	 * (WC_Straumur_Payment_Logos), without the ones the merchant hides. While Straumur has not
+	 * answered yet, the logos the merchant chose with the picker of 2.2.0 to 2.3.0 are shown,
+	 * or the default set on a store that never chose any, so an upgrade does not blank the
+	 * checkout.
 	 *
 	 * @since 2.2.0
+	 * @since 2.4.0 Follows what Straumur has enabled for the store.
 	 * @return array Logo key => array with 'label' and 'url', in display order.
 	 */
 	public static function get_payment_logos(): array {
-		$settings = self::get_settings();
-		$selected = array_key_exists( 'payment_logos', $settings )
-			? (array) $settings['payment_logos']
-			: self::$default_payment_logos;
+		$selected = WC_Straumur_Payment_Logos::for_checkout();
 
-		// 2.2.0 stored this logo under the key 'straumurpay'.
-		$selected = array_map(
-			static function ( $key ) {
-				return 'straumurpay' === $key ? 'kortalan' : $key;
-			},
-			$selected
-		);
+		if ( null === $selected ) {
+			$selected = self::get_chosen_payment_logos();
+		}
+
+		$selected = array_diff( $selected, self::get_hidden_payment_logos() );
 
 		$logos = array();
 		foreach ( self::$payment_logos as $key => $logo ) {
@@ -602,6 +605,82 @@ class WC_Straumur_Settings {
 			}
 		}
 		return $logos;
+	}
+
+	/**
+	 * The logos chosen with the picker of 2.2.0 to 2.3.0, or the default set when none were.
+	 *
+	 * The picker is gone, but its saved value stays in the option and is what the checkout
+	 * shows until Straumur has said what the store has.
+	 *
+	 * @since 2.4.0
+	 * @return array Logo keys.
+	 */
+	private static function get_chosen_payment_logos(): array {
+		$settings = self::get_settings();
+		$selected = array_key_exists( 'payment_logos', $settings )
+			? (array) $settings['payment_logos']
+			: self::$default_payment_logos;
+
+		// 2.2.0 stored this logo under the key 'straumurpay'.
+		return array_map(
+			static function ( $key ) {
+				return 'straumurpay' === $key ? 'kortalan' : $key;
+			},
+			$selected
+		);
+	}
+
+	/**
+	 * Get the logos the merchant does not want shown at checkout.
+	 *
+	 * @since 2.4.0
+	 * @return array Logo keys.
+	 */
+	public static function get_hidden_payment_logos(): array {
+		$settings = self::get_settings();
+		$hidden   = $settings['hidden_payment_logos'] ?? array();
+
+		return is_array( $hidden ) ? array_values( array_filter( $hidden, 'is_string' ) ) : array();
+	}
+
+	/**
+	 * One line for the settings page saying what Straumur has enabled for the store.
+	 *
+	 * @since 2.4.0
+	 * @return string Unescaped text.
+	 */
+	private static function payment_logo_status(): string {
+		$currency = function_exists( 'get_woocommerce_currency' ) ? (string) get_woocommerce_currency() : '';
+		$entry    = '' === $currency ? null : WC_Straumur_Payment_Logos::stored( $currency );
+
+		if ( null === $entry ) {
+			return __( 'Straumur has not yet answered which payment methods your store has. Until it does, the logos shown before this version are kept. Check the API key, the terminal identifier and Test Mode, then save.', 'straumur-payments-for-woocommerce' );
+		}
+
+		$labels = array();
+		foreach ( self::$payment_logos as $key => $logo ) {
+			if ( in_array( $key, $entry['logos'], true ) ) {
+				$labels[] = $logo[0];
+			}
+		}
+
+		if ( empty( $labels ) ) {
+			return __( 'Straumur lists no payment methods this plugin has a logo for.', 'straumur-payments-for-woocommerce' );
+		}
+
+		/* translators: %s: comma separated list of payment method names. */
+		return sprintf( __( 'Enabled at Straumur: %s.', 'straumur-payments-for-woocommerce' ), implode( ', ', $labels ) );
+	}
+
+	/**
+	 * Drop the copy of the settings kept for this request, after they were saved.
+	 *
+	 * @since 2.4.0
+	 * @return void
+	 */
+	public static function forget_cached_settings(): void {
+		self::$cached_settings = array();
 	}
 
 	/**

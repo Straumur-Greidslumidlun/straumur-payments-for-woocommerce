@@ -188,12 +188,12 @@ msgstr "Senda inn hluti í körfu inn á greiðslusíðu Straums.  Afvirkið ef 
 msgid "Checkout Language"
 msgstr "Tungumál greiðslusíðu"
 #: includes/class-wc-straumur-settings.php
-msgid "Payment method logos"
-msgstr "Merki greiðsluleiða"
+msgid "Hide payment method logos"
+msgstr "Fela merki greiðsluleiða"
 
 #: includes/class-wc-straumur-settings.php
-msgid "Logos shown next to the Straumur payment option at checkout. This only changes the logos. Which payment methods shoppers can use on the payment page is set up by Straumur."
-msgstr "Merki sem birtast við Straumur greiðsluleiðina í greiðsluferlinu. Þetta breytir aðeins merkjunum. Straumur setur upp hvaða greiðsluleiðir kaupendur geta notað á greiðslusíðunni."
+msgid "The logos next to the Straumur payment option at checkout follow the payment methods and card brands Straumur has enabled for your store. The list is fetched again once a day and when these settings are saved. Choose the logos you do not want to show."
+msgstr "Merkin við Straumur greiðsluleiðina í greiðsluferlinu fylgja þeim greiðsluleiðum og kortategundum sem Straumur hefur virkjað fyrir verslunina þína. Listinn er sóttur aftur einu sinni á dag og þegar þessar stillingar eru vistaðar. Veldu þau merki sem þú vilt ekki sýna."
 
 #: includes/class-wc-straumur-settings.php:132
 msgid "Icelandic"
@@ -738,3 +738,16 @@ msgstr "Kort"
 #: includes/class-wc-straumur-saved-card.php:121
 msgid "%1$s ending in %2$s"
 msgstr "%1$s með endinguna %2$s"
+
+#: includes/class-wc-straumur-settings.php
+msgid "Straumur has not yet answered which payment methods your store has. Until it does, the logos shown before this version are kept. Check the API key, the terminal identifier and Test Mode, then save."
+msgstr "Straumur hefur ekki enn svarað hvaða greiðsluleiðir verslunin þín hefur. Þangað til eru merkin sem sýnd voru fyrir þessa útgáfu notuð áfram. Athugaðu API lykilinn, auðkenni útstöðvar og prófunarham og vistaðu síðan."
+
+#: includes/class-wc-straumur-settings.php
+msgid "Straumur lists no payment methods this plugin has a logo for."
+msgstr "Straumur telur ekki upp neinar greiðsluleiðir sem þessi viðbót á merki fyrir."
+
+#. translators: %s: comma separated list of payment method names.
+#: includes/class-wc-straumur-settings.php
+msgid "Enabled at Straumur: %s."
+msgstr "Virkt hjá Straumi: %s."
