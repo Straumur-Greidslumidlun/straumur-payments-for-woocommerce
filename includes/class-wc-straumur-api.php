@@ -262,23 +262,26 @@ class WC_Straumur_API {
 	 * when the merchant has no contract in the currency. The amount is refused when it is below
 	 * the currency's minimum (2022) or, for ISK, does not end in 00 (2026).
 	 *
-	 * The call can run while the checkout page is built, so it gets a short timeout.
+	 * The call can run while the checkout page is built, so it gets a short timeout unless the
+	 * caller, running in the background, allows more.
 	 *
 	 * @since 2.3.0
+	 * @since 2.4.0 The timeout can be given.
 	 *
 	 * @param string $terminal_identifier The terminal to ask about.
 	 * @param int    $amount              Minor units.
 	 * @param string $currency            ISO currency code.
+	 * @param int    $timeout             Seconds to wait; the short checkout timeout when 0.
 	 * @return array|false Response array, false when the question was refused or not answered.
 	 */
-	public function get_payment_methods( string $terminal_identifier, int $amount, string $currency ) {
+	public function get_payment_methods( string $terminal_identifier, int $amount, string $currency, int $timeout = 0 ) {
 		$body = array(
 			'terminalIdentifier' => $terminal_identifier,
 			'amount'             => $amount,
 			'currency'           => $currency,
 		);
 
-		return $this->send_request( 'paymentmethods', $body, 'POST', WC_Straumur_Kortalan::AVAILABILITY_TIMEOUT );
+		return $this->send_request( 'paymentmethods', $body, 'POST', $timeout > 0 ? $timeout : WC_Straumur_Kortalan::AVAILABILITY_TIMEOUT );
 	}
 
 	/**

@@ -4,7 +4,7 @@ Tags: woocommerce, payments, straumur, subscriptions
 Requires at least: 5.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.3.0
+Stable tag: 2.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -38,7 +38,7 @@ Straumur Payments allows you to accept payments via Straumur’s Hosted Checkout
    - **Payment Gateway Terminal Identifier** *(Required for subscriptions)*: Necessary only if you are using subscriptions.
    - **HMAC Key** *(Required)*: Obtain from your Straumur merchant dashboard.
    - **Theme Key** *(Optional)*: For customizing the appearance of the payment page.
-   - **Payment method logos** *(Optional)*: Choose which logos show next to Straumur at checkout.
+   - **Hide payment method logos** *(Optional)*: The logos next to Straumur at checkout follow what Straumur has enabled for your store. Choose any you do not want to show.
    - **Authorize Only (Manual Capture)** *(Optional)*: Enable if you prefer to capture payments manually.
    - **Checkout Expiry (hours)** *(Required)*: Defines the payment session duration.
    - **Abandon URL** *(Optional)*: URL to redirect customers if the payment is abandoned.
@@ -66,7 +66,7 @@ These details are available from the Straumur merchant dashboard at [https://thj
 
 - **Title** *(Required)*: Display name shown at checkout.
 - **Description** *(Optional)*: Short description shown to customers.
-- **Payment method logos** *(Optional)*: Logos shown next to the Straumur payment option at checkout. Defaults to Visa, Mastercard, Google Pay and Apple Pay. This only changes the logos; which payment methods shoppers can use on the payment page is set up by Straumur.
+- **Hide payment method logos** *(Optional)*: The logos next to the Straumur payment option at checkout follow the payment methods and card brands Straumur has enabled for your store. The list is fetched in the background once a day and at once when the settings are saved, and the settings page shows what Straumur has enabled. Choose the logos you do not want to show. A logo for something Straumur has not enabled cannot be shown. Until Straumur has answered for the first time, the logos shown before 2.4.0 are kept.
 - **Theme Key** *(Optional)*: Customize payment page appearance.
 - **Authorize Only (Manual Capture)** *(Optional)*: Enables manual capture of authorized payments.
 - **Mark Order as Completed** *(Optional)*: Orders marked completed instead of processing after successful payment.
@@ -96,6 +96,11 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 
 
 == Changelog ==
+= 2.4.0 =
+* Changed: The payment method logos next to Straumur Payments at checkout now follow the payment methods and card brands Straumur has enabled for your store, in both the classic and the block checkout. You no longer choose them by hand. The list is fetched from Straumur in the background once a day and when you save the settings, so the checkout never waits for it, and the logos shown before are kept until the first answer arrives
+* Changed: The "Payment method logos" setting is replaced by "Hide payment method logos". You can hide a logo, but not show one for something Straumur has not enabled. The settings page lists what Straumur has enabled
+* Added: Maestro and AliPay logos
+
 = 2.3.0 =
 * Added: Straumur Kortalán as its own payment option at checkout, next to Straumur Payments, in both the classic and the block checkout. A shopper who picks it goes straight to the Kortalán application instead of the Straumur payment page. Switch it on under WooCommerce → Settings → Payments → Straumur Kortalán; it is off until you do, and it needs Kortalán enabled on your Straumur terminal
 * Straumur Kortalán can be offered on its own, with the Straumur Payments option switched off, and can use a different terminal than card payments (Kortalán Terminal Identifier)
@@ -185,6 +190,9 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 * Partial refunds meta storage
 
 == Upgrade Notice ==
+
+= 2.4.0 =
+The payment method logos at checkout now follow what Straumur has enabled for your store. Check them after upgrading; a logo you do not want can be hidden in the settings.
 
 = 2.3.0 =
 Adds Straumur Kortalán as its own payment option at checkout, off until you switch it on, with refunds from the order screen, and lets customers change the card on a subscription. Existing settings are unchanged.
