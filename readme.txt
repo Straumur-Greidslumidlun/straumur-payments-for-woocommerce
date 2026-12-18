@@ -96,6 +96,9 @@ All credentials available at [https://thjonustuvefur.straumur.is/](https://thjon
 
 
 == Changelog ==
+= 2.4.0 =
+* Changed: When an automatic subscription renewal cannot be charged, the order note and the WooCommerce log now say why: the result Straumur gave, the HTTP status and Straumur error code of a refused request, or that Straumur could not be reached. Before, the log only showed an empty response unless WP_DEBUG was on
+
 = 2.3.0 =
 * Added: Straumur Kortalán as its own payment option at checkout, next to Straumur Payments, in both the classic and the block checkout. A shopper who picks it goes straight to the Kortalán application instead of the Straumur payment page. Switch it on under WooCommerce → Settings → Payments → Straumur Kortalán; it is off until you do, and it needs Kortalán enabled on your Straumur terminal
 * Straumur Kortalán can be offered on its own, with the Straumur Payments option switched off, and can use a different terminal than card payments (Kortalán Terminal Identifier)

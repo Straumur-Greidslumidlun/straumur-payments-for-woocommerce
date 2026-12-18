@@ -136,6 +136,13 @@ class WC_Straumur_API {
 	private $last_error_code = '';
 
 	/**
+	 * HTTP status of the last answer from Straumur, 0 when the last request got no answer.
+	 *
+	 * @var int
+	 */
+	private $last_http_code = 0;
+
+	/**
 	 * Constructor.
 	 *
 	 * @since 1.0.0
@@ -374,6 +381,66 @@ class WC_Straumur_API {
 	}
 
 	/**
+	 * HTTP status of the last answer from Straumur.
+	 *
+	 * @since 2.4.0
+	 *
+	 * @return int The status, 0 when the last request got no answer (connection failed or timed out).
+	 */
+	public function get_last_http_code(): int {
+		return $this->last_http_code;
+	}
+
+	/**
+	 * Why the last token payment did not go through, as one sentence for an order note.
+	 *
+	 * Built only from the result code, the HTTP status and Straumur's error code. The error
+	 * message is left out on purpose: it repeats the value that was refused, which can be the
+	 * saved card token.
+	 *
+	 * @since 2.4.0
+	 *
+	 * @param array $response What process_token_payment() returned.
+	 * @return string
+	 */
+	public function describe_token_payment_failure( array $response ): string {
+		if ( isset( $response['resultCode'] ) && is_scalar( $response['resultCode'] ) ) {
+			return sprintf(
+				/* translators: %s: result code from Straumur, e.g. Refused. */
+				__( 'Straumur answered: %s.', 'straumur-payments-for-woocommerce' ),
+				sanitize_text_field( (string) $response['resultCode'] )
+			);
+		}
+
+		if ( 0 === $this->last_http_code ) {
+			return __( 'No answer from Straumur: the connection failed or timed out.', 'straumur-payments-for-woocommerce' );
+		}
+
+		if ( $this->last_http_code >= 200 && $this->last_http_code < 300 ) {
+			return sprintf(
+				/* translators: %d: HTTP status code. */
+				__( 'The answer from Straumur could not be read (HTTP %d).', 'straumur-payments-for-woocommerce' ),
+				$this->last_http_code
+			);
+		}
+
+		if ( '' !== $this->last_error_code ) {
+			return sprintf(
+				/* translators: 1: HTTP status code, 2: Straumur error code. */
+				__( 'Straumur refused the request (HTTP %1$d, error code %2$s).', 'straumur-payments-for-woocommerce' ),
+				$this->last_http_code,
+				$this->last_error_code
+			);
+		}
+
+		return sprintf(
+			/* translators: %d: HTTP status code. */
+			__( 'Straumur refused the request (HTTP %d).', 'straumur-payments-for-woocommerce' ),
+			$this->last_http_code
+		);
+	}
+
+	/**
 	 * Capture an authorized payment.
 	 *
 	 * @since 1.0.0
@@ -549,6 +616,7 @@ class WC_Straumur_API {
 		$url = $this->base_url . $endpoint;
 
 		$this->last_error_code = '';
+		$this->last_http_code  = 0;
 
 		$args = array(
 			'headers' => $this->get_request_headers(),
@@ -611,8 +679,9 @@ class WC_Straumur_API {
 			return false;
 		}
 
-		$response_code = wp_remote_retrieve_response_code( $response );
-		$response_body = wp_remote_retrieve_body( $response );
+		$response_code        = (int) wp_remote_retrieve_response_code( $response );
+		$this->last_http_code = $response_code;
+		$response_body        = wp_remote_retrieve_body( $response );
 		$response_data = json_decode( $response_body, true );
 		// Read now: the wp_json_encode() in the log call below would reset it.
 		$json_error         = json_last_error();

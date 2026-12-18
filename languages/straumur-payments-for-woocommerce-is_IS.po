@@ -435,7 +435,7 @@ msgstr "Skuldfærsla gekk ekki"
 
 #: includes/class-wc-straumur-payment-gateway.php:391
 msgid "Token payment failed."
-msgstr "Skuldfærsla gekk ekki"
+msgstr "Skuldfærsla gekk ekki."
 
 #: includes/class-wc-straumur-payment-gateway.php:484
 msgid "Unable to verify payment status. Please try again."
@@ -738,3 +738,27 @@ msgstr "Kort"
 #: includes/class-wc-straumur-saved-card.php:121
 msgid "%1$s ending in %2$s"
 msgstr "%1$s með endinguna %2$s"
+
+#. translators: %s: result code from Straumur, e.g. Refused.
+#: includes/class-wc-straumur-api.php:410
+msgid "Straumur answered: %s."
+msgstr "Straumur svaraði: %s."
+
+#: includes/class-wc-straumur-api.php:416
+msgid "No answer from Straumur: the connection failed or timed out."
+msgstr "Ekkert svar barst frá Straumi: tenging mistókst eða rann út á tíma."
+
+#. translators: %d: HTTP status code.
+#: includes/class-wc-straumur-api.php:422
+msgid "The answer from Straumur could not be read (HTTP %d)."
+msgstr "Ekki tókst að lesa svarið frá Straumi (HTTP %d)."
+
+#. translators: 1: HTTP status code, 2: Straumur error code.
+#: includes/class-wc-straumur-api.php:430
+msgid "Straumur refused the request (HTTP %1$d, error code %2$s)."
+msgstr "Straumur hafnaði beiðninni (HTTP %1$d, villukóði %2$s)."
+
+#. translators: %d: HTTP status code.
+#: includes/class-wc-straumur-api.php:438
+msgid "Straumur refused the request (HTTP %d)."
+msgstr "Straumur hafnaði beiðninni (HTTP %d)."
