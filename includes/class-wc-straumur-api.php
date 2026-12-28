@@ -682,7 +682,7 @@ class WC_Straumur_API {
 		$response_code        = (int) wp_remote_retrieve_response_code( $response );
 		$this->last_http_code = $response_code;
 		$response_body        = wp_remote_retrieve_body( $response );
-		$response_data = json_decode( $response_body, true );
+		$response_data        = json_decode( $response_body, true );
 		// Read now: the wp_json_encode() in the log call below would reset it.
 		$json_error         = json_last_error();
 		$json_error_message = json_last_error_msg();
